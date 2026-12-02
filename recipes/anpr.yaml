@@ -34,6 +34,9 @@ params:
   # percent they stop teaching the real typeface, so each is taken this many times.
   real_repeat: { type: integer, default: 20 }
   ft_steps: { type: integer, default: 2000 }
+  # Brazilian plates read under their own grammar (grey LLLNNNN, Mercosur LLLNLNN): a reading
+  # outside it is replaced by the best one inside it. Empty reads freely.
+  grammar: { type: string, default: "LLLNNNN|LLLNLNN" }
 models:
   # The curriculum analyst: any chat model a connection reaches (`--model analyst=CONNECTION:MODEL`).
   analyst: ~
@@ -123,19 +126,19 @@ stages:
   - id: read_crnn
     uses: model.assess
     inputs: { candidate: $stages.rec_crnn.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
-    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3 },
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3, grammar: $params.grammar },
             artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
                          detector_digest: "{companion}/model.safetensors" } }
   - id: read_mixer
     uses: model.assess
     inputs: { candidate: $stages.rec_mixer.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
-    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3 },
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3, grammar: $params.grammar },
             artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
                          detector_digest: "{companion}/model.safetensors" } }
   - id: read_lcnet
     uses: model.assess
     inputs: { candidate: $stages.rec_lcnet.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
-    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3 },
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3, grammar: $params.grammar },
             artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
                          detector_digest: "{companion}/model.safetensors" } }
   # ---- generation 2: failures on real development crops -> a curriculum -> a fine-tune ----
@@ -173,7 +176,7 @@ stages:
   - id: read_lcnet2
     uses: model.assess
     inputs: { candidate: $stages.rec_lcnet2.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
-    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3 },
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3, grammar: $params.grammar },
             artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
                          detector_digest: "{companion}/model.safetensors" } }
   - id: score_lcnet2
