@@ -28,29 +28,30 @@ use crate::Rejected;
 pub struct Input {
     pub dir: PathBuf,
     pub splits: Option<BTreeSet<Split>>,
+    /// Each train sample taken this many times (oversampling a scarce source);
+    /// val and test samples are never repeated.
+    pub repeat: u32,
 }
 
 impl Input {
-    /// `DIR` or `DIR:split[,split...]`.
+    /// `DIR`, `DIR:split[,split...]` or `DIR:split[,split...]:xN` (train samples taken N times).
     pub fn parse(spec: &str) -> Result<Input> {
-        match spec.rsplit_once(':') {
+        let (rest, repeat) = match spec.rsplit_once(':') {
+            Some((rest, x)) if x.strip_prefix('x').and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n >= 1) => {
+                (rest, x[1..].parse().unwrap_or(1))
+            }
+            _ => (spec, 1),
+        };
+        match rest.rsplit_once(':') {
             Some((dir, list)) if !list.contains('/') => {
                 let splits = list
                     .split(',')
-                    .map(|s| {
-                        s.parse::<Split>()
-                            .map_err(|e| anyhow::anyhow!("{spec}: {e}"))
-                    })
+                    .map(|s| s.parse::<Split>().map_err(|e| anyhow::anyhow!("{spec}: {e}")))
                     .collect::<Result<_>>()?;
-                Ok(Input {
-                    dir: PathBuf::from(dir),
-                    splits: Some(splits),
-                })
+                Ok(Input { dir: PathBuf::from(dir), splits: Some(splits), repeat })
             }
-            _ => Ok(Input {
-                dir: PathBuf::from(spec),
-                splits: None,
-            }),
+            _ if repeat > 1 => Err(Rejected(format!("{spec}: a repeat needs the splits named (DIR:train:xN)")).into()),
+            _ => Ok(Input { dir: PathBuf::from(rest), splits: None, repeat }),
         }
     }
 }
@@ -103,6 +104,18 @@ pub fn merge(inputs: &[Input], name: &str, out: &Path) -> Result<BTreeMap<String
             let image = format!("{IMAGES_DIR}/{}.{ext}", s.id);
             link_or_copy(&input.dir.join(&s.image), &out.join(&image))?;
             s.image = image;
+            // Oversampled copies share the image, under ids of their own and the
+            // original's group, so a group-aware split never separates them.
+            let copies = if s.split == Split::Train { input.repeat } else { 1 };
+            for k in 1..copies {
+                let mut copy = s.clone();
+                copy.id = format!("{}-r{k}", s.id);
+                copy.group = Some(s.group.clone().unwrap_or_else(|| s.id.clone()));
+                if !ids.insert(copy.id.clone()) {
+                    return Err(Rejected(format!("sample id {} appears in more than one input", copy.id)).into());
+                }
+                samples.push(copy);
+            }
             samples.push(s);
         }
     }
@@ -135,5 +148,8 @@ mod tests {
         assert_eq!(i.splits.unwrap().len(), 2);
         assert!(Input::parse("/data/b").unwrap().splits.is_none());
         assert!(Input::parse("/data/c:bogus").is_err());
+        let r = Input::parse("/data/r:train:x15").unwrap();
+        assert_eq!((r.repeat, r.splits.unwrap().len()), (15, 1));
+        assert!(Input::parse("/data/r:x15").is_err());
     }
 }
