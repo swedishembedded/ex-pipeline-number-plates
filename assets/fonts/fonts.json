@@ -1,0 +1,4 @@
+{
+  "_comment": "Relative draw weight of each font in procedural plates; a font not listed weighs 1. u_DIN 1451 Mittelschrift (OFL, compiled with fontmake --keep-overlaps from github.com/philocalyst/u-din-1451-mittelschrift at e5488d75c51e24f8730b5a802126da8e452a9054) is the closest openly licensed design to the Brazilian plate typeface.",
+  "uDIN1451Mittelschrift-Regular.ttf": 6
+}

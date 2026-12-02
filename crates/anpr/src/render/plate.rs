@@ -66,8 +66,8 @@ impl Layout {
     }
 }
 
-/// The fonts plates are drawn in.
-pub struct Fonts(Vec<FontVec>);
+/// The fonts plates are drawn in, each with its draw weight.
+pub struct Fonts(Vec<(FontVec, f64)>);
 
 impl Fonts {
     pub fn load(dir: &std::path::Path) -> Result<Fonts, String> {
@@ -78,12 +78,30 @@ impl Fonts {
             .filter(|p| p.extension().is_some_and(|x| x == "ttf" || x == "otf"))
             .collect();
         paths.sort();
-        let fonts: Vec<FontVec> = paths
+        // `fonts.json` may weigh fonts by file name (a font not listed weighs 1).
+        let weights: serde_json::Map<String, serde_json::Value> =
+            match std::fs::read(dir.join("fonts.json")) {
+                Ok(bytes) => serde_json::from_slice(&bytes)
+                    .map_err(|e| format!("{}: {e}", dir.join("fonts.json").display()))?,
+                Err(_) => serde_json::Map::new(),
+            };
+        let fonts: Vec<(FontVec, f64)> = paths
             .iter()
             .map(|p| {
-                std::fs::read(p).map_err(|e| e.to_string()).and_then(|b| {
+                let font = std::fs::read(p).map_err(|e| e.to_string()).and_then(|b| {
                     FontVec::try_from_vec(b).map_err(|e| format!("{}: {e}", p.display()))
-                })
+                })?;
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+                let weight = weights
+                    .get(name)
+                    .and_then(serde_json::Value::as_f64)
+                    .unwrap_or(1.0);
+                if !(weight > 0.0 && weight.is_finite()) {
+                    return Err(format!(
+                        "fonts.json: {name} has weight {weight}; weights are positive"
+                    ));
+                }
+                Ok((font, weight))
             })
             .collect::<Result<_, _>>()?;
         if fonts.is_empty() {
@@ -94,6 +112,19 @@ impl Fonts {
 
     pub fn len(&self) -> usize {
         self.0.len()
+    }
+
+    /// A font drawn by weight.
+    fn pick(&self, rng: &mut Rng) -> &FontVec {
+        let total: f64 = self.0.iter().map(|f| f.1).sum();
+        let mut x = rng.uniform(0.0, total);
+        for (font, w) in &self.0 {
+            if x < *w {
+                return font;
+            }
+            x -= w;
+        }
+        &self.0[self.0.len() - 1].0
     }
 
     pub fn is_empty(&self) -> bool {
@@ -223,7 +254,7 @@ pub struct Face {
 
 /// Draw a plate of `layout` reading `text`.
 pub fn render(layout: Layout, text: &str, fonts: &Fonts, rng: &mut Rng) -> Face {
-    let font = &fonts.0[rng.below(fonts.0.len() as u64) as usize];
+    let font = fonts.pick(rng);
     let (w, h) = (FACE_W as i64, FACE_H as i64);
     let wear = rng.uniform(0.0, 0.25);
     let (bg, ink, band) = match layout {

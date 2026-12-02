@@ -122,6 +122,22 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Merge datasets: each `--in DIR[:split,...]` contributes those splits, images hard-linked.
+    Merge {
+        #[arg(long = "in", required = true)]
+        inputs: Vec<String>,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Run one step as a Splinter external operator (`splinter.operator/v1`): MODE is
+    /// import-openalpr, import-coco, import-crops, render, merge or score.
+    Op {
+        mode: String,
+        #[arg(long)]
+        request: PathBuf,
+    },
     /// Score a predictions file against a truth dataset (see docs/scoring.md).
     Score {
         /// The truth dataset directory.
@@ -259,6 +275,18 @@ fn run(cli: Cli) -> Result<()> {
             println!("{}", serde_json::to_string(&counts)?);
             Ok(())
         }
+        Command::Merge { inputs, name, out } => {
+            let inputs = inputs
+                .iter()
+                .map(|s| anpr::merge::Input::parse(s))
+                .collect::<Result<Vec<_>>>()?;
+            println!(
+                "{}",
+                serde_json::to_string(&anpr::merge::merge(&inputs, &name, &out)?)?
+            );
+            Ok(())
+        }
+        Command::Op { mode, request } => anpr::op::run(&mode, &anpr::op::Request::read(&request)?),
         Command::Score {
             truth,
             predictions,

@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+//
+// Swedish Embedded AB implements solutions for turning data tools into
+// reproducible, cached steps of a machine-learning factory for its clients. If
+// your team needs expertise in ML pipeline orchestration then you can procure
+// our services by sending an email to info@swedishembedded.com.
+
+//! `anpr op MODE --request FILE`: every `anpr` step as a Splinter external
+//! operator (`splinter.operator/v1`). The request names the step's params,
+//! its input products by port and the directory it writes; the step writes
+//! its product there and nothing else. Exit codes follow the operator
+//! contract (3 rejects the input, the reason on the last line).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+use crate::Rejected;
+
+/// The request Splinter hands an operator.
+#[derive(Debug, Deserialize)]
+pub struct Request {
+    pub schema: String,
+    #[serde(default)]
+    pub params: Value,
+    #[serde(default)]
+    pub inputs: BTreeMap<String, Vec<PathBuf>>,
+    pub out: PathBuf,
+    #[serde(default)]
+    pub repository: Option<PathBuf>,
+}
+
+impl Request {
+    pub fn read(path: &Path) -> Result<Request> {
+        let r: Request = serde_json::from_slice(
+            &std::fs::read(path).with_context(|| format!("reading {}", path.display()))?,
+        )?;
+        if r.schema != "splinter.operator-request/1" {
+            bail!(
+                "request schema {:?} is not splinter.operator-request/1",
+                r.schema
+            );
+        }
+        Ok(r)
+    }
+
+    fn param<T: serde::de::DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
+        match self.params.get(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => Ok(Some(
+                serde_json::from_value(v.clone()).with_context(|| format!("param {name}"))?,
+            )),
+        }
+    }
+
+    fn need<T: serde::de::DeserializeOwned>(&self, name: &str) -> Result<T> {
+        self.param(name)?
+            .ok_or_else(|| Rejected(format!("param {name} is required")).into())
+    }
+
+    /// The products bound to `port` (none when unbound).
+    pub fn input(&self, port: &str) -> Vec<PathBuf> {
+        self.inputs.get(port).cloned().unwrap_or_default()
+    }
+
+    fn one(&self, port: &str) -> Result<PathBuf> {
+        let v = self.input(port);
+        match v.as_slice() {
+            [one] => Ok(one.clone()),
+            other => Err(Rejected(format!(
+                "port {port} takes one product; {} are bound",
+                other.len()
+            ))
+            .into()),
+        }
+    }
+
+    fn repo_path(&self, rel: &str) -> Result<PathBuf> {
+        let root = self
+            .repository
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("the request names no repository"))?;
+        Ok(root.join(rel))
+    }
+}
+
+/// Write `value` as the product's `report.json`.
+fn report(out: &Path, value: &impl serde::Serialize) -> Result<()> {
+    std::fs::write(
+        out.join("report.json"),
+        serde_json::to_string_pretty(value)? + "\n",
+    )?;
+    Ok(())
+}
+
+/// Run `mode` on `request`.
+pub fn run(mode: &str, request: &Request) -> Result<()> {
+    let out = &request.out;
+    match mode {
+        // A pinned OpenALPR benchmark checkout (input `source`) imported as a dataset.
+        "import-openalpr" => {
+            let regions = match request
+                .param::<String>("region")?
+                .as_deref()
+                .unwrap_or("all")
+            {
+                "br" => vec![crate::import_openalpr::Region::Br],
+                "eu" => vec![crate::import_openalpr::Region::Eu],
+                "us" => vec![crate::import_openalpr::Region::Us],
+                "all" => crate::import_openalpr::Region::ALL.to_vec(),
+                other => {
+                    return Err(Rejected(format!("region {other:?} is not br|eu|us|all")).into())
+                }
+            };
+            let r = crate::import_openalpr::import(&crate::import_openalpr::ImportOptions {
+                source: request.one("source")?,
+                regions,
+                out: out.clone(),
+                allow_revision: request.param("allow_revision")?,
+                lenient: request.param("lenient")?.unwrap_or(false),
+            })?;
+            if !r.written {
+                return Err(Rejected("blocking annotations; nothing written".into()).into());
+            }
+        }
+        "import-coco" => {
+            crate::import_coco::import(
+                &request.one("source")?,
+                &request.need::<String>("name")?,
+                out,
+            )?;
+        }
+        "import-crops" => {
+            let pattern =
+                crate::import_crops::PlatePattern::parse(&request.need::<String>("pattern")?)?;
+            let mut exclude = std::collections::BTreeSet::new();
+            for truth in request.input("exclude") {
+                let ds = crate::dataset::Dataset::load(&truth)?;
+                exclude.extend(
+                    ds.samples
+                        .iter()
+                        .flat_map(|s| s.objects.iter())
+                        .filter_map(|o| o.text.clone()),
+                );
+            }
+            let val = request.param::<u32>("val_percent")?.unwrap_or(10);
+            crate::import_crops::import(
+                &request.one("source")?,
+                &pattern,
+                &exclude,
+                val,
+                &request.need::<String>("name")?,
+                out,
+            )?;
+        }
+        "render" => {
+            let opts = crate::render::RenderOptions {
+                name: request.need("name")?,
+                count: request.need("count")?,
+                seed: request.need("seed")?,
+                workers: request.param("workers")?.unwrap_or(8),
+                val_percent: request.param("val_percent")?.unwrap_or(5),
+                tight: request.param("lines")?.unwrap_or(false),
+                fonts: request.repo_path(
+                    &request
+                        .param::<String>("fonts")?
+                        .unwrap_or_else(|| "assets/fonts".into()),
+                )?,
+                backgrounds: request.input("backgrounds"),
+                crops: request.input("crops"),
+                real_fraction: request.param("real_fraction")?.unwrap_or(0.5),
+                mercosur_fraction: request.param("mercosur_fraction")?.unwrap_or(0.2),
+                negative_fraction: request.param("negative_fraction")?.unwrap_or(0.05),
+                out: out.clone(),
+            };
+            let counts = crate::render::render(&opts)?;
+            report(out, &counts)?;
+        }
+        "merge" => {
+            // Each input port is one source; `splits` maps a port to the splits it contributes.
+            let splits: Map<String, Value> = request.param("splits")?.unwrap_or_default();
+            let mut inputs = Vec::new();
+            for (port, paths) in &request.inputs {
+                for dir in paths {
+                    let mut spec = dir.to_string_lossy().into_owned();
+                    if let Some(list) = splits.get(port).and_then(Value::as_str) {
+                        spec = format!("{spec}:{list}");
+                    }
+                    inputs.push(crate::merge::Input::parse(&spec)?);
+                }
+            }
+            let counts = crate::merge::merge(&inputs, &request.need::<String>("name")?, out)?;
+            std::fs::write(
+                out.join("merge.json"),
+                serde_json::to_string_pretty(&counts)? + "\n",
+            )?;
+        }
+        // The predictions a reading model wrote (input `predictions`, a model.assess product whose
+        // `predictions.jsonl` it holds) scored against the truth dataset (input `truth`).
+        "score" => {
+            let predictions = request.one("predictions")?;
+            let file = if predictions.is_dir() {
+                predictions.join("predictions.jsonl")
+            } else {
+                predictions
+            };
+            let r = crate::score::score(&crate::score::ScoreOptions {
+                truth: request.one("truth")?,
+                predictions: file,
+                split: request
+                    .param::<String>("split")?
+                    .as_deref()
+                    .unwrap_or("test")
+                    .parse()?,
+                iou: request.param("iou")?.unwrap_or(0.5),
+            })?;
+            report(out, &r)?;
+        }
+        other => return Err(Rejected(format!("unknown operator mode {other:?}")).into()),
+    }
+    Ok(())
+}
