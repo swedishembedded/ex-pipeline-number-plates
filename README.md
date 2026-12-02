@@ -36,9 +36,11 @@ anpr score --truth DATASET --predictions FILE.jsonl --out REPORT.json [--split t
 - `import-openalpr` reads the OpenALPR benchmark checkout (pinned to revision
   `9790ed20d475be1e940a7e2a3f492a97c2ebed9b`; others need `--allow-revision`).
   Images are copied byte for byte under opaque ids; original names appear only
-  in `provenance.jsonl`. Irregularities (ignored PNGs, duplicates, unmatched
-  files, mismatched annotation names, out-of-bounds boxes) are recorded in
-  `import-report.json`. Out-of-bounds or empty-text annotations fail the
+  in `provenance.jsonl`. An annotation is paired with the image its lines
+  name (one br stem holds two different photographs, a jpg and a png, and is
+  annotated on the png). Irregularities (duplicates, unmatched files,
+  annotations naming another image than their stem's jpg, out-of-bounds
+  boxes) are recorded in `import-report.json`. Out-of-bounds or empty-text annotations fail the
   import; with `--lenient` they are dropped and the sample gets
   `meta.annotations_dropped`. At the pinned revision: br 114, eu 108, us 222
   images; one br plate lies 1 px outside its image.

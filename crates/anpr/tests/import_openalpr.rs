@@ -41,7 +41,8 @@ fn annotation(image: &str, b: [i32; 4], text: &str) -> String {
     format!("{image}\t{}\t{}\t{}\t{}\t{text}\n", b[0], b[1], b[2], b[3])
 }
 
-/// A checkout with two br images (one with two plates), one eu image, a png and every kind of stray file.
+/// A checkout with two br images (one with two plates, one annotated on its png, not on the jpg
+/// of the same stem), one eu image and every kind of stray file.
 fn checkout() -> (TempDir, String) {
     let dir = TempDir::new();
     let root = dir.path();
@@ -62,7 +63,7 @@ fn checkout() -> (TempDir, String) {
     put(
         root,
         "endtoend/br/CCC3333.png",
-        &common::image_bytes(8, 8, 3, image::ImageFormat::Png),
+        &common::image_bytes(100, 60, 3, image::ImageFormat::Png),
     );
     put(root, "endtoend/eu/eu1.jpg", &jpeg(100, 60, 4));
     put(
@@ -184,8 +185,10 @@ fn reports_every_anomaly_without_hiding_any() {
         vec![Region::Br, Region::Eu, Region::Us],
     ))
     .unwrap();
-    assert_eq!(report.ignored_png, ["endtoend/br/CCC3333.png"]);
-    assert_eq!(report.unmatched_images, ["endtoend/eu/eu2.jpg"]);
+    assert_eq!(
+        report.unmatched_images,
+        ["endtoend/br/CCC3333.jpg", "endtoend/eu/eu2.jpg"]
+    );
     assert_eq!(report.unmatched_annotations, ["endtoend/eu/eu3.txt"]);
     assert_eq!(report.duplicates.len(), 1);
     assert_eq!(report.duplicates[0].skipped, "endtoend/eu/eu1copy.jpg");
@@ -214,7 +217,30 @@ fn a_region_selects_only_its_directory() {
     ))
     .unwrap();
     assert_eq!(report.imported, 1);
-    assert!(report.ignored_png.is_empty());
+    assert!(report.unmatched_images.is_empty());
+}
+
+/// The benchmark holds a stem with two different photographs, a jpg and a png, and the
+/// annotation names the png: its box is the png's plate.
+#[test]
+fn an_annotation_is_paired_with_the_image_it_names() {
+    let (src, rev) = checkout();
+    let out = TempDir::new();
+    let target = out.path().join("ds");
+    import(&options(src.path(), &target, &rev, vec![Region::Br])).unwrap();
+    let png = fs::read(src.path().join("endtoend/br/CCC3333.png")).unwrap();
+    let ds = Dataset::load(&target).unwrap();
+    let sample = ds
+        .samples
+        .iter()
+        .find(|s| s.objects[0].text.as_deref() == Some("CCC3333"))
+        .unwrap();
+    assert_eq!(sample.id, id_of(&png));
+    assert_eq!(fs::read(target.join(&sample.image)).unwrap(), png);
+    assert_eq!(validate(&target).unwrap(), vec![]);
+    let provenance: Vec<Provenance> = read_jsonl(&target.join("provenance.jsonl")).unwrap();
+    let p = provenance.iter().find(|p| p.id == sample.id).unwrap();
+    assert_eq!(p.source, "endtoend/br/CCC3333.png");
 }
 
 #[test]

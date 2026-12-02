@@ -102,7 +102,8 @@ pub struct Duplicate {
     pub skipped: String,
 }
 
-/// An annotation file that names a different image than its own stem.
+/// An annotation file that names another image than the jpg of its own stem; the image it
+/// names is the one imported, since its boxes were drawn on that one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct NameMismatch {
     pub id: String,
@@ -127,7 +128,6 @@ pub struct ImportReport {
     pub regions: BTreeMap<String, RegionSummary>,
     pub imported: usize,
     pub plates: usize,
-    pub ignored_png: Vec<String>,
     pub duplicates: Vec<Duplicate>,
     pub unmatched_images: Vec<String>,
     pub unmatched_annotations: Vec<String>,
@@ -252,14 +252,18 @@ fn relative(source: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-/// File stems of `dir` with the extension `ext`, sorted.
-fn stems(dir: &Path, ext: &str) -> Result<BTreeSet<String>> {
+/// The extensions of the benchmark's images.
+const IMAGE_EXTENSIONS: [&str; 2] = ["jpg", "png"];
+
+/// File names of `dir` with one of the extensions `exts`, sorted.
+fn names(dir: &Path, exts: &[&str]) -> Result<BTreeSet<String>> {
     let mut found = BTreeSet::new();
     for entry in fs::read_dir(dir).with_context(|| format!("listing {}", dir.display()))? {
         let path = entry?.path();
-        if path.extension().and_then(|e| e.to_str()) == Some(ext) {
-            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                found.insert(stem.to_string());
+        let ext = path.extension().and_then(|e| e.to_str());
+        if ext.is_some_and(|e| exts.contains(&e)) {
+            if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                found.insert(name.to_string());
             }
         }
     }
@@ -274,27 +278,25 @@ fn read_region(
     samples: &mut BTreeMap<String, (Sample, Provenance, Vec<u8>)>,
 ) -> Result<RegionSummary> {
     let dir = options.source.join("endtoend").join(region.as_str());
-    let jpgs = stems(&dir, "jpg")?;
-    let txts = stems(&dir, "txt")?;
-    for stem in stems(&dir, "png")? {
-        report
-            .ignored_png
-            .push(relative(&options.source, &dir.join(format!("{stem}.png"))));
-    }
-    for stem in jpgs.difference(&txts) {
-        report
-            .unmatched_images
-            .push(relative(&options.source, &dir.join(format!("{stem}.jpg"))));
-    }
-    for stem in txts.difference(&jpgs) {
-        report
-            .unmatched_annotations
-            .push(relative(&options.source, &dir.join(format!("{stem}.txt"))));
-    }
+    let mut unannotated = names(&dir, &IMAGE_EXTENSIONS)?;
 
     let mut summary = RegionSummary::default();
-    for stem in jpgs.intersection(&txts) {
-        let image_path = dir.join(format!("{stem}.jpg"));
+    for txt in names(&dir, &["txt"])? {
+        let txt_path = dir.join(&txt);
+        let shown = relative(&options.source, &txt_path);
+        let (plates, annotated) = parse_annotations(&txt_path, &shown)?;
+        // The boxes belong to the image the lines name: a stem can hold two different
+        // photographs, a jpg and a png, and the box of one is not the plate of the other.
+        let own = format!("{}.jpg", txt.trim_end_matches(".txt"));
+        let image = annotated.first().cloned().unwrap_or_else(|| own.clone());
+        if let Some(other) = annotated.iter().find(|name| **name != image) {
+            return Err(Rejected(format!("{shown} names two images, {image} and {other}")).into());
+        }
+        if !unannotated.remove(&image) {
+            report.unmatched_annotations.push(shown);
+            continue;
+        }
+        let image_path = dir.join(&image);
         let source = relative(&options.source, &image_path);
         let bytes = fs::read(&image_path).with_context(|| format!("reading {source}"))?;
         let id = id_of(&bytes);
@@ -309,17 +311,10 @@ fn read_region(
             .with_guessed_format()?
             .into_dimensions()
             .with_context(|| format!("decoding {source}"))?;
-        let txt_path = dir.join(format!("{stem}.txt"));
-        let (plates, annotated) =
-            parse_annotations(&txt_path, &relative(&options.source, &txt_path))?;
-        if annotated.iter().any(|name| *name != format!("{stem}.jpg")) {
-            let annotated = annotated
-                .into_iter()
-                .find(|name| *name != format!("{stem}.jpg"))
-                .unwrap_or_default();
+        if image != own {
             report.name_mismatches.push(NameMismatch {
                 id: id.clone(),
-                annotated,
+                annotated: image.clone(),
             });
         }
         let annotated_plates = plates.len();
@@ -339,7 +334,10 @@ fn read_region(
         }
         let sample = Sample {
             id: id.clone(),
-            image: format!("{IMAGES_DIR}/{id}.jpg"),
+            image: format!(
+                "{IMAGES_DIR}/{id}.{}",
+                image.rsplit('.').next().unwrap_or("jpg")
+            ),
             width,
             height,
             split: Split::Test,
@@ -355,6 +353,11 @@ fn read_region(
         };
         samples.insert(id, (sample, provenance, bytes));
     }
+    report.unmatched_images.extend(
+        unannotated
+            .iter()
+            .map(|name| relative(&options.source, &dir.join(name))),
+    );
     Ok(summary)
 }
 
