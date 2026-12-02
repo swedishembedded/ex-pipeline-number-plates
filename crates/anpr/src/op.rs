@@ -293,26 +293,6 @@ pub fn run(mode: &str, request: &Request) -> Result<()> {
                 serde_json::to_string_pretty(&counts)? + "\n",
             )?;
         }
-        // A dataset (input `dataset`) packed into one `vision.shard/v1` file by brain's own
-        // packer (`brain data vision pack`, the format's one implementation; `brain` is the
-        // machine's program, like a toolchain), the form a training job takes by digest.
-        "pack" => {
-            let dataset = request.one("dataset")?;
-            let shard = out.join("dataset.vshard");
-            let status = std::process::Command::new(
-                request
-                    .param::<String>("brain")?
-                    .unwrap_or_else(|| "brain".into()),
-            )
-            .args(["data", "vision", "pack"])
-            .arg(&dataset)
-            .arg(&shard)
-            .status()
-            .context("running brain data vision pack")?;
-            if !status.success() {
-                bail!("brain data vision pack exited with {status}");
-            }
-        }
         // The predictions a reading model wrote (input `predictions`, a model.assess product whose
         // `predictions.jsonl` it holds) scored against the truth dataset (input `truth`).
         "score" => {

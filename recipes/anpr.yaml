@@ -56,7 +56,7 @@ stages:
     inputs: { source: $inputs.benchmark }
     with: { region: all }
   - id: benchmark_shard
-    uses: anpr.pack
+    uses: vision.pack
     inputs: { dataset: $stages.benchmark.dataset }
 
   # ---- recognition data: real crops and synthetic lines ----
@@ -74,7 +74,7 @@ stages:
     inputs: { sources: [$stages.lines.dataset], real: [$stages.real_crops.dataset] }
     with: { name: ocr-mix, splits: { sources: train, real: "train,val" }, repeat: { real: $params.real_repeat } }
   - id: ocr_shard
-    uses: anpr.pack
+    uses: vision.pack
     inputs: { dataset: $stages.ocr_mix.dataset }
 
   # ---- detection data: synthetic scenes and real Open Images plates ----
@@ -95,7 +95,7 @@ stages:
     inputs: { sources: [$stages.scenes.dataset], real: [$stages.openimages.dataset] }
     with: { name: det-mix, splits: { sources: train, real: "train,val" } }
   - id: det_shard
-    uses: anpr.pack
+    uses: vision.pack
     inputs: { dataset: $stages.det_mix.dataset }
 
   # ---- models, each trained through brain/train by digest ----
@@ -167,7 +167,7 @@ stages:
     inputs: { sources: [$stages.targeted_lines.dataset], real: [$stages.real_crops.dataset] }
     with: { name: ocr-mix-2, splits: { sources: train, real: "train,val" }, repeat: { real: $params.real_repeat } }
   - id: ocr_shard2
-    uses: anpr.pack
+    uses: vision.pack
     inputs: { dataset: $stages.ocr_mix2.dataset }
   - id: rec_lcnet2
     uses: model.fit
@@ -189,7 +189,7 @@ stages:
   # ---- repair: the fine-tuned readout edited toward the real training crops it still misreads ----
   # Edit set and preserved set are training data only; the benchmark stays sealed.
   - id: real_shard
-    uses: anpr.pack
+    uses: vision.pack
     inputs: { dataset: $stages.real_crops.dataset }
   - id: rec_lcnet3
     uses: model.fit
