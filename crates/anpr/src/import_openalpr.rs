@@ -28,6 +28,10 @@ use crate::dataset::{
     write_jsonl, Manifest, Object, Sample, Split, IMAGES_DIR, MANIFEST_FILE, SAMPLES_FILE, SCHEMA,
 };
 use crate::validate::{validate, SLACK_PX};
+
+/// The most a box may overhang the image, in pixels, and still be clipped to it rather than
+/// rejected: annotation tools round a box drawn at the border to one pixel outside it.
+pub const CLIP_PX: f32 = 4.0;
 use crate::Rejected;
 
 /// The only benchmark revision the importer accepts without `--allow-revision`.
@@ -129,6 +133,9 @@ pub struct ImportReport {
     pub unmatched_annotations: Vec<String>,
     pub name_mismatches: Vec<NameMismatch>,
     pub out_of_bounds: Vec<BadAnnotation>,
+    /// Boxes that overhung the image by at most [`CLIP_PX`] and were clipped to it; the
+    /// plate is kept, so the benchmark keeps its denominator.
+    pub clipped: Vec<BadAnnotation>,
     pub empty_text: Vec<BadAnnotation>,
     /// Whether the dataset was written.
     pub written: bool,
@@ -376,6 +383,21 @@ fn keep_plate(
     report: &mut ImportReport,
 ) -> Option<Object> {
     let [x, y, w, h] = plate.bbox;
+    let (iw, ih) = (size[0] as f32, size[1] as f32);
+    let overhang = (-x).max(-y).max(x + w - iw).max(y + h - ih);
+    let mut bbox = plate.bbox;
+    if w > 0.0 && h > 0.0 && overhang > SLACK_PX && overhang <= CLIP_PX {
+        let (x0, y0) = (x.max(0.0), y.max(0.0));
+        bbox = [x0, y0, (x + w).min(iw) - x0, (y + h).min(ih) - y0];
+        report.clipped.push(BadAnnotation {
+            id: id.to_string(),
+            bbox: plate.bbox,
+            image_size: size,
+            reason: format!("box overhung the image by {overhang} px; clipped to {bbox:?}"),
+            dropped: false,
+        });
+    }
+    let [x, y, w, h] = bbox;
     let inside = w > 0.0
         && h > 0.0
         && x >= -SLACK_PX
@@ -407,7 +429,7 @@ fn keep_plate(
     };
     Some(Object {
         class: 0,
-        bbox: plate.bbox,
+        bbox,
         quad: None,
         text,
     })

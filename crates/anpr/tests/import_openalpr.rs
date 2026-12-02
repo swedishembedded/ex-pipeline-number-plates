@@ -242,7 +242,7 @@ fn refuses_a_non_empty_output_directory() {
 }
 
 #[test]
-fn out_of_bounds_boxes_block_the_import_unless_lenient_and_are_never_clipped() {
+fn far_out_of_bounds_boxes_block_the_import_unless_lenient_and_are_never_clipped() {
     let (src, _) = checkout();
     put(src.path(), "endtoend/us/us2.jpg", &jpeg(100, 60, 7));
     put(
@@ -287,4 +287,34 @@ fn out_of_bounds_boxes_block_the_import_unless_lenient_and_are_never_clipped() {
         .find(|s| s.meta.as_ref().unwrap().contains_key("annotations_dropped"))
         .unwrap();
     assert_eq!(touched.meta.as_ref().unwrap()["annotations_dropped"], "1");
+}
+
+#[test]
+fn a_box_overhanging_by_a_pixel_is_clipped_kept_and_recorded() {
+    let (src, _) = checkout();
+    put(src.path(), "endtoend/br/edge.jpg", &jpeg(100, 60, 3));
+    put(
+        src.path(),
+        "endtoend/br/edge.txt",
+        annotation("edge.jpg", [-1, 30, 40, 12], "EDG1234").as_bytes(),
+    );
+    git(src.path(), &["add", "-A"]);
+    git(src.path(), &["commit", "-q", "-m", "edge"]);
+    let rev = git(src.path(), &["rev-parse", "HEAD"]);
+
+    let out = TempDir::new();
+    let target = out.path().join("ds");
+    let report = import(&options(src.path(), &target, &rev, vec![Region::Br])).unwrap();
+    assert!(report.written, "{report:?}");
+    assert!(report.out_of_bounds.is_empty());
+    assert_eq!(report.clipped.len(), 1);
+    let ds = Dataset::load(&target).unwrap();
+    let edge = ds
+        .samples
+        .iter()
+        .flat_map(|s| s.objects.iter())
+        .find(|o| o.text.as_deref() == Some("EDG1234"))
+        .unwrap();
+    assert_eq!(edge.bbox, [0.0, 30.0, 39.0, 12.0]);
+    assert_eq!(validate(&target).unwrap(), vec![]);
 }
