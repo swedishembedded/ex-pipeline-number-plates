@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+
+CARGO ?= cargo
+ANPR := target/release/anpr
+# The pinned OpenALPR revision has one annotation 1 px outside its image; --lenient drops
+# it, records it in out/openalpr/import-report.json and marks the sample (see README).
+# Use `make import LENIENT=` to fail on it instead.
+LENIENT ?= --lenient
+
+.PHONY: build test check import clean
+
+build:
+	$(CARGO) build --release
+
+test:
+	$(CARGO) test
+
+check:
+	$(CARGO) fmt --check
+	$(CARGO) clippy --all-targets -- -D warnings
+	$(CARGO) test
+
+# make import SOURCE=/path/to/openalpr-benchmarks
+import: build
+	@test -n "$(SOURCE)" || { echo "usage: make import SOURCE=<openalpr-benchmarks checkout>"; exit 2; }
+	$(ANPR) import-openalpr --source "$(SOURCE)" --region all --out out/openalpr $(LENIENT)
+
+clean:
+	$(CARGO) clean
