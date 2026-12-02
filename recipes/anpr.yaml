@@ -30,6 +30,9 @@ params:
   det_batch: { type: integer, default: 8 }
   det_base: { type: string, default: Ultralytics/YOLOv8 }
   charset: { type: string, default: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" }
+  # Real crops are 3k against hundreds of thousands of synthetic lines: diluted below a few
+  # percent they stop teaching the real typeface, so each is taken this many times.
+  real_repeat: { type: integer, default: 20 }
 inputs:
   benchmark: { kind: files, path: data/openalpr-benchmarks }
   crops: { kind: files, path: data/train-detector-br }
@@ -62,7 +65,7 @@ stages:
   - id: ocr_mix
     uses: anpr.merge
     inputs: { sources: [$stages.lines.dataset], real: [$stages.real_crops.dataset] }
-    with: { name: ocr-mix, splits: { sources: train } }
+    with: { name: ocr-mix, splits: { sources: train, real: "train,val" }, repeat: { real: $params.real_repeat } }
   - id: ocr_shard
     uses: anpr.pack
     inputs: { dataset: $stages.ocr_mix.dataset }

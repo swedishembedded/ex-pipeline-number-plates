@@ -217,12 +217,27 @@ pub fn run(mode: &str, request: &Request) -> Result<()> {
         "merge" => {
             // Each input port is one source; `splits` maps a port to the splits it contributes.
             let splits: Map<String, Value> = request.param("splits")?.unwrap_or_default();
+            // Each port's train samples taken this many times (a scarce source oversampled).
+            let repeat: Map<String, Value> = request.param("repeat")?.unwrap_or_default();
             let mut inputs = Vec::new();
             for port in request.inputs.keys() {
                 for dir in request.input(port) {
                     let mut spec = dir.to_string_lossy().into_owned();
                     if let Some(list) = splits.get(port).and_then(Value::as_str) {
                         spec = format!("{spec}:{list}");
+                        if let Some(n) = repeat.get(port).and_then(Value::as_u64).filter(|&n| n > 1)
+                        {
+                            spec = format!("{spec}:x{n}");
+                        }
+                    } else if repeat
+                        .get(port)
+                        .and_then(Value::as_u64)
+                        .is_some_and(|n| n > 1)
+                    {
+                        return Err(Rejected(format!(
+                            "repeat.{port} needs splits.{port}: only train samples are repeated"
+                        ))
+                        .into());
                     }
                     inputs.push(crate::merge::Input::parse(&spec)?);
                 }

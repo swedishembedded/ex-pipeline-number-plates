@@ -23,6 +23,11 @@ parameters:
       type: object
       additionalProperties:
         type: string
+    repeat:
+      type: object
+      additionalProperties:
+        type: integer
+        minimum: 1
   required:
   - name
   additionalProperties: false
