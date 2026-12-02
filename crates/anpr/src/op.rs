@@ -95,17 +95,15 @@ impl Request {
     }
 }
 
-/// Where a product's content is: the one entry under `files/` of a captured
-/// input, else the product directory itself.
+/// Where a product's content is: under `files/` for a captured repository
+/// input (a directory's entries, or one file), else the product directory.
 pub fn content_root(product: &Path) -> PathBuf {
     let files = product.join("files");
-    if let Ok(entries) = std::fs::read_dir(&files) {
-        let entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-        if let [one] = entries.as_slice() {
-            return one.clone();
-        }
+    if files.is_dir() {
+        files
+    } else {
+        product.to_path_buf()
     }
-    product.to_path_buf()
 }
 
 /// Write `value` as the product's `report.json`.
