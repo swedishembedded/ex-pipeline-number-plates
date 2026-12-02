@@ -35,6 +35,17 @@ pub struct Request {
 }
 
 impl Request {
+    /// A copy with the same inputs, output and repository.
+    fn clone_shallow(&self) -> Request {
+        Request {
+            schema: self.schema.clone(),
+            params: self.params.clone(),
+            inputs: self.inputs.clone(),
+            out: self.out.clone(),
+            repository: self.repository.clone(),
+        }
+    }
+
     pub fn read(path: &Path) -> Result<Request> {
         let r: Request = serde_json::from_slice(
             &std::fs::read(path).with_context(|| format!("reading {}", path.display()))?,
@@ -192,6 +203,37 @@ pub fn run(mode: &str, request: &Request) -> Result<()> {
             )?;
         }
         "render" => {
+            // A curriculum proposal (input `proposal`, its `render` object) overrides
+            // the stage's own params; anything it does not name stays as given.
+            let mut params = request.params.as_object().cloned().unwrap_or_default();
+            if let Some(file) = request.input("proposal").first() {
+                let file = if file.is_dir() {
+                    find(file, "proposal.json")?
+                        .or(find(file, "output.json")?)
+                        .ok_or_else(|| Rejected(format!("{} holds no proposal", file.display())))?
+                } else {
+                    file.clone()
+                };
+                let proposal: Value = serde_json::from_slice(&std::fs::read(&file)?)
+                    .with_context(|| format!("parsing {}", file.display()))?;
+                let render = crate::proposal::render_overrides(&proposal)?;
+                params.extend(render);
+            }
+            let request = &Request {
+                params: Value::Object(params),
+                ..request.clone_shallow()
+            };
+            let char_weights: BTreeMap<char, f64> = request
+                .param::<BTreeMap<String, f64>>("char_weights")?
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(k, v)| {
+                    k.chars()
+                        .next()
+                        .filter(|_| k.chars().count() == 1)
+                        .map(|c| (c, v))
+                })
+                .collect();
             let opts = crate::render::RenderOptions {
                 name: request.need("name")?,
                 count: request.need("count")?,
@@ -209,6 +251,7 @@ pub fn run(mode: &str, request: &Request) -> Result<()> {
                 real_fraction: request.param("real_fraction")?.unwrap_or(0.5),
                 mercosur_fraction: request.param("mercosur_fraction")?.unwrap_or(0.2),
                 negative_fraction: request.param("negative_fraction")?.unwrap_or(0.05),
+                char_weights,
                 out: out.clone(),
             };
             let counts = crate::render::render(&opts)?;
@@ -293,6 +336,19 @@ pub fn run(mode: &str, request: &Request) -> Result<()> {
                 iou: request.param("iou")?.unwrap_or(0.5),
             })?;
             report(out, &r)?;
+        }
+        // The failure taxonomy of development readings (input `readings`: a product holding
+        // readings.jsonl, as recognizer_eval returns it).
+        "failures" => {
+            let readings = request.one("readings")?;
+            let file = if readings.is_dir() {
+                find(&readings, "readings.jsonl")?.ok_or_else(|| {
+                    Rejected(format!("{} holds no readings.jsonl", readings.display()))
+                })?
+            } else {
+                readings
+            };
+            report(out, &crate::failures::taxonomy(&file)?)?;
         }
         other => return Err(Rejected(format!("unknown operator mode {other:?}")).into()),
     }

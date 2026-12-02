@@ -269,6 +269,7 @@ fn run(cli: Cli) -> Result<()> {
                 real_fraction,
                 mercosur_fraction,
                 negative_fraction,
+                char_weights: Default::default(),
                 out,
             };
             let counts = anpr::render::render(&opts)?;

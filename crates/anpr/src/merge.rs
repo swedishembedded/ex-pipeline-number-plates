@@ -37,7 +37,11 @@ impl Input {
     /// `DIR`, `DIR:split[,split...]` or `DIR:split[,split...]:xN` (train samples taken N times).
     pub fn parse(spec: &str) -> Result<Input> {
         let (rest, repeat) = match spec.rsplit_once(':') {
-            Some((rest, x)) if x.strip_prefix('x').and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n >= 1) => {
+            Some((rest, x))
+                if x.strip_prefix('x')
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .is_some_and(|n| n >= 1) =>
+            {
                 (rest, x[1..].parse().unwrap_or(1))
             }
             _ => (spec, 1),
@@ -46,12 +50,26 @@ impl Input {
             Some((dir, list)) if !list.contains('/') => {
                 let splits = list
                     .split(',')
-                    .map(|s| s.parse::<Split>().map_err(|e| anyhow::anyhow!("{spec}: {e}")))
+                    .map(|s| {
+                        s.parse::<Split>()
+                            .map_err(|e| anyhow::anyhow!("{spec}: {e}"))
+                    })
                     .collect::<Result<_>>()?;
-                Ok(Input { dir: PathBuf::from(dir), splits: Some(splits), repeat })
+                Ok(Input {
+                    dir: PathBuf::from(dir),
+                    splits: Some(splits),
+                    repeat,
+                })
             }
-            _ if repeat > 1 => Err(Rejected(format!("{spec}: a repeat needs the splits named (DIR:train:xN)")).into()),
-            _ => Ok(Input { dir: PathBuf::from(rest), splits: None, repeat }),
+            _ if repeat > 1 => Err(Rejected(format!(
+                "{spec}: a repeat needs the splits named (DIR:train:xN)"
+            ))
+            .into()),
+            _ => Ok(Input {
+                dir: PathBuf::from(rest),
+                splits: None,
+                repeat,
+            }),
         }
     }
 }
@@ -106,13 +124,21 @@ pub fn merge(inputs: &[Input], name: &str, out: &Path) -> Result<BTreeMap<String
             s.image = image;
             // Oversampled copies share the image, under ids of their own and the
             // original's group, so a group-aware split never separates them.
-            let copies = if s.split == Split::Train { input.repeat } else { 1 };
+            let copies = if s.split == Split::Train {
+                input.repeat
+            } else {
+                1
+            };
             for k in 1..copies {
                 let mut copy = s.clone();
                 copy.id = format!("{}-r{k}", s.id);
                 copy.group = Some(s.group.clone().unwrap_or_else(|| s.id.clone()));
                 if !ids.insert(copy.id.clone()) {
-                    return Err(Rejected(format!("sample id {} appears in more than one input", copy.id)).into());
+                    return Err(Rejected(format!(
+                        "sample id {} appears in more than one input",
+                        copy.id
+                    ))
+                    .into());
                 }
                 samples.push(copy);
             }

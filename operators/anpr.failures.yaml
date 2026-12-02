@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+schema: splinter.operator/v1
+name: anpr.failures
+summary: 'the failure taxonomy of a recognizer''s development readings: accuracy, errors by position, confusions,
+  per-character error rates, length errors, misread confidence'
+inputs:
+- name: readings
+  kind: evaluation
+output:
+  name: taxonomy
+  kind: evaluation
+parameters:
+  type: object
+  properties: {}
+  additionalProperties: false
+command:
+- ./target/release/anpr
+- op
+- failures
+code:
+- crates/anpr/src
+- crates/anpr/Cargo.toml
+- Cargo.toml
+- Cargo.lock

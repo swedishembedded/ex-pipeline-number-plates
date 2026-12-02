@@ -51,6 +51,8 @@ pub struct RenderOptions {
     pub real_fraction: f64,
     pub mercosur_fraction: f64,
     pub negative_fraction: f64,
+    /// Draw weights of procedural plate characters (1 when not listed).
+    pub char_weights: BTreeMap<char, f64>,
     pub out: PathBuf,
 }
 
@@ -122,6 +124,7 @@ pub fn render(opts: &RenderOptions) -> Result<BTreeMap<String, u64>> {
     };
     scene_opts.real_fraction = opts.real_fraction;
     scene_opts.mercosur_fraction = opts.mercosur_fraction;
+    scene_opts.char_weights = opts.char_weights.clone();
     if !opts.tight {
         scene_opts.negative_fraction = opts.negative_fraction;
     }

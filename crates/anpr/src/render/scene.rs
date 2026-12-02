@@ -41,6 +41,8 @@ pub struct SceneOptions {
     pub mercosur_fraction: f64,
     /// Fraction of scenes with no plate at all (detection negatives).
     pub negative_fraction: f64,
+    /// Draw weights of procedural plate characters (1 when not listed).
+    pub char_weights: std::collections::BTreeMap<char, f64>,
     /// JPEG quality range.
     pub jpeg: (u8, u8),
     /// Largest Gaussian-ish blur radius in pixels (box blur, applied twice).
@@ -64,6 +66,7 @@ impl SceneOptions {
             jpeg: (55, 95),
             blur: 2.0,
             noise: 0.04,
+            char_weights: std::collections::BTreeMap::new(),
         }
     }
 
@@ -234,7 +237,7 @@ fn face(
     } else {
         Layout::BrGrey
     };
-    let text = layout.random_text(rng);
+    let text = layout.random_text(rng, &opts.char_weights);
     let f = plate::render(layout, &text, &sources.fonts, rng);
     Ok((f.image, f.text))
 }

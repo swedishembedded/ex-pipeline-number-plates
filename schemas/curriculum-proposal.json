@@ -1,0 +1,38 @@
+{
+  "$comment": "SPDX-License-Identifier: Apache-2.0. Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>. A curriculum proposal: data an analyst makes from a failure taxonomy; only render reaches the generator, each field bounded.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "rationale", "render"],
+  "properties": {
+    "schema": { "const": "anpr.curriculum-proposal/v1" },
+    "rationale": { "type": "string", "maxLength": 2000 },
+    "hypotheses": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["failure", "evidence", "change"],
+        "properties": {
+          "failure": { "type": "string", "maxLength": 200 },
+          "evidence": { "type": "string", "maxLength": 400 },
+          "change": { "type": "string", "maxLength": 400 }
+        }
+      }
+    },
+    "render": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "count": { "type": "integer", "minimum": 1000, "maximum": 1000000 },
+        "char_weights": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[A-Z0-9]$" },
+          "additionalProperties": { "type": "number", "minimum": 0, "maximum": 100 }
+        },
+        "real_fraction": { "type": "number", "minimum": 0, "maximum": 1 },
+        "mercosur_fraction": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    }
+  }
+}

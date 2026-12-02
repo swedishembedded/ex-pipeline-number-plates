@@ -46,9 +46,30 @@ impl Layout {
     }
 
     /// A random transcription in this layout's grammar.
-    pub fn random_text(self, rng: &mut Rng) -> String {
-        let letter = |r: &mut Rng| (b'A' + r.below(26) as u8) as char;
-        let digit = |r: &mut Rng| (b'0' + r.below(10) as u8) as char;
+    /// A random transcription in this layout's grammar, each character drawn by
+    /// its weight in `weights` (1 when not listed): a curriculum oversamples
+    /// the characters a model confuses.
+    pub fn random_text(
+        self,
+        rng: &mut Rng,
+        weights: &std::collections::BTreeMap<char, f64>,
+    ) -> String {
+        let pick = |r: &mut Rng, chars: &[u8]| -> char {
+            let w = |c: u8| weights.get(&(c as char)).copied().unwrap_or(1.0).max(0.0);
+            let total: f64 = chars.iter().map(|&c| w(c)).sum();
+            let mut x = r.uniform(0.0, total.max(f64::MIN_POSITIVE));
+            for &c in chars {
+                if x < w(c) {
+                    return c as char;
+                }
+                x -= w(c);
+            }
+            chars[chars.len() - 1] as char
+        };
+        const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        const DIGITS: &[u8] = b"0123456789";
+        let letter = |r: &mut Rng| pick(r, LETTERS);
+        let digit = |r: &mut Rng| pick(r, DIGITS);
         let mut s = String::new();
         for _ in 0..3 {
             s.push(letter(rng));
@@ -416,15 +437,19 @@ mod tests {
     #[test]
     fn random_texts_follow_each_layouts_grammar() {
         let mut rng = Rng::new(1);
+        let none = std::collections::BTreeMap::new();
         for _ in 0..50 {
-            let g = Layout::BrGrey.random_text(&mut rng);
+            let g = Layout::BrGrey.random_text(&mut rng, &none);
             assert!(
                 g.len() == 7
                     && g[..3].chars().all(|c| c.is_ascii_uppercase())
                     && g[3..].chars().all(|c| c.is_ascii_digit()),
                 "{g}"
             );
-            let m: Vec<char> = Layout::BrMercosur.random_text(&mut rng).chars().collect();
+            let m: Vec<char> = Layout::BrMercosur
+                .random_text(&mut rng, &none)
+                .chars()
+                .collect();
             assert!(
                 m[3].is_ascii_digit() && m[4].is_ascii_uppercase() && m[5].is_ascii_digit(),
                 "{m:?}"

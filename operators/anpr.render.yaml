@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
 schema: splinter.operator/v1
 name: anpr.render
-summary: synthetic plate scenes (detection) or tight plate lines (recognition) with exact boxes, corners and texts
+summary: synthetic plate scenes (detection) or tight plate lines (recognition) with exact boxes, corners and texts;
+  a curriculum proposal (input proposal) overrides its render params
 inputs:
 - name: backgrounds
   kind: files
@@ -11,6 +12,9 @@ inputs:
 - name: crops
   kind: files
   many: true
+  optional: true
+- name: proposal
+  kind: files
   optional: true
 output:
   name: dataset
@@ -49,6 +53,12 @@ parameters:
       type: number
       minimum: 0
       maximum: 1
+    char_weights:
+      type: object
+      additionalProperties:
+        type: number
+        minimum: 0
+        maximum: 100
   required:
   - name
   - count

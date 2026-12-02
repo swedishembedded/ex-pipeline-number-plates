@@ -33,6 +33,10 @@ params:
   # Real crops are 3k against hundreds of thousands of synthetic lines: diluted below a few
   # percent they stop teaching the real typeface, so each is taken this many times.
   real_repeat: { type: integer, default: 20 }
+  ft_steps: { type: integer, default: 2000 }
+models:
+  # The curriculum analyst: any chat model a connection reaches (`--model analyst=CONNECTION:MODEL`).
+  analyst: ~
 inputs:
   benchmark: { kind: files, path: data/openalpr-benchmarks }
   crops: { kind: files, path: data/train-detector-br }
@@ -134,6 +138,47 @@ stages:
     with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3 },
             artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
                          detector_digest: "{companion}/model.safetensors" } }
+  # ---- generation 2: failures on real development crops -> a curriculum -> a fine-tune ----
+  - id: dev_read
+    uses: model.assess
+    inputs: { candidate: $stages.rec_lcnet.model, data: [$stages.ocr_shard.shard] }
+    with: { model: brain/train, action: recognizer_eval, with: { split: val, beam: 8 },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors" } }
+  - id: dev_failures
+    uses: anpr.failures
+    inputs: { readings: $stages.dev_read.evaluation }
+  - id: curriculum
+    uses: agent
+    inputs: { input: [$stages.dev_failures.taxonomy] }
+    with: { instruction: instructions/curriculum.md, output_schema: schemas/curriculum-proposal.json,
+            model: analyst, deadline_seconds: 600, repairs: 2 }
+  - id: targeted_lines
+    uses: anpr.render
+    inputs: { backgrounds: [$inputs.backgrounds], crops: [$stages.real_crops.dataset], proposal: [$stages.curriculum.output] }
+    with: { name: targeted, count: 50000, seed: $params.seed, lines: true }
+  - id: ocr_mix2
+    uses: anpr.merge
+    inputs: { sources: [$stages.targeted_lines.dataset], real: [$stages.real_crops.dataset] }
+    with: { name: ocr-mix-2, splits: { sources: train, real: "train,val" }, repeat: { real: $params.real_repeat } }
+  - id: ocr_shard2
+    uses: anpr.pack
+    inputs: { dataset: $stages.ocr_mix2.dataset }
+  - id: rec_lcnet2
+    uses: model.fit
+    inputs: { data: [$stages.ocr_shard2.shard], start: $stages.rec_lcnet.model }
+    with: { model: brain/train, action: recognizer_train,
+            artifacts: { dataset_digest: "{data}", start_digest: "{start}/model.safetensors" },
+            with: { steps: $params.ft_steps, batch: $params.rec_batch, lr: 0.0005, warmup: 100,
+                    eval_every: 500, workers: 8, seed: $params.seed } }
+  - id: read_lcnet2
+    uses: model.assess
+    inputs: { candidate: $stages.rec_lcnet2.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3 },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: score_lcnet2
+    uses: anpr.score
+    inputs: { truth: $stages.benchmark.dataset, predictions: $stages.read_lcnet2.evaluation }
   - id: score_crnn
     uses: anpr.score
     inputs: { truth: $stages.benchmark.dataset, predictions: $stages.read_crnn.evaluation }
@@ -151,3 +196,6 @@ outputs:
   score_crnn: $stages.score_crnn.score
   score_mixer: $stages.score_mixer.score
   score_lcnet: $stages.score_lcnet.score
+  curriculum: $stages.curriculum.output
+  recognizer_lcnet2: $stages.rec_lcnet2.model
+  score_lcnet2: $stages.score_lcnet2.score
