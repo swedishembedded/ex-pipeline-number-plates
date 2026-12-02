@@ -9,7 +9,7 @@ inputs:
   kind: evaluation
 output:
   name: taxonomy
-  kind: evaluation
+  kind: files
 parameters:
   type: object
   properties: {}
