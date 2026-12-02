@@ -25,6 +25,8 @@ code:
 - crates/anpr/Cargo.toml
 - Cargo.toml
 - Cargo.lock
+env:
+- PATH
 resources:
   memory_mib: 65536
   file_size_mib: 8192
