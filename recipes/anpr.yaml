@@ -185,6 +185,27 @@ stages:
   - id: score_lcnet2
     uses: anpr.score
     inputs: { truth: $stages.benchmark.dataset, predictions: $stages.read_lcnet2.evaluation }
+
+  # ---- repair: the fine-tuned readout edited toward the real training crops it still misreads ----
+  # Edit set and preserved set are training data only; the benchmark stays sealed.
+  - id: real_shard
+    uses: anpr.pack
+    inputs: { dataset: $stages.real_crops.dataset }
+  - id: rec_lcnet3
+    uses: model.fit
+    inputs: { data: [$stages.real_shard.shard, $stages.ocr_shard2.shard], start: $stages.rec_lcnet2.model }
+    with: { model: brain/train, action: recognizer_edit,
+            artifacts: { recognizer_digest: "{start}/model.safetensors", dataset_digest: "{data.0}", preserve_digest: "{data.1}" },
+            with: { edit_split: train, preserve_split: train, preserve_lines: 20000, margin: 2.0, share: 0.9 } }
+  - id: read_lcnet3
+    uses: model.assess
+    inputs: { candidate: $stages.rec_lcnet3.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: score_lcnet3
+    uses: anpr.score
+    inputs: { truth: $stages.benchmark.dataset, predictions: $stages.read_lcnet3.evaluation }
   - id: score_crnn
     uses: anpr.score
     inputs: { truth: $stages.benchmark.dataset, predictions: $stages.read_crnn.evaluation }
@@ -204,4 +225,6 @@ outputs:
   score_lcnet: $stages.score_lcnet.score
   curriculum: $stages.curriculum.output
   recognizer_lcnet2: $stages.rec_lcnet2.model
+  recognizer_lcnet3: $stages.rec_lcnet3.model
+  score_lcnet3: $stages.score_lcnet3.score
   score_lcnet2: $stages.score_lcnet2.score
