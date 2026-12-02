@@ -67,6 +67,61 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Import plate crops whose file names carry their transcription as a `vision.dataset/v1`
+    /// directory, split train/val by plate text.
+    ImportCrops {
+        /// The directory of crops (not recursive).
+        #[arg(long)]
+        source: PathBuf,
+        /// Transcription pattern alternatives: L letter, N digit, A either (e.g. LLLNNNN|LLLNLNN).
+        #[arg(long)]
+        pattern: String,
+        /// A truth dataset whose plate texts must never be imported (the benchmark).
+        #[arg(long)]
+        exclude_texts_of: Vec<PathBuf>,
+        /// Percent of distinct plate texts held out as val.
+        #[arg(long, default_value_t = 10)]
+        val_percent: u32,
+        #[arg(long)]
+        name: String,
+        /// The dataset directory to create (absent or empty).
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Generate a `vision.dataset/v1` directory of synthetic plate scenes (detection) or tight
+    /// plate lines (recognition) with exact boxes, corners and texts.
+    Render {
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        count: u64,
+        #[arg(long)]
+        seed: u64,
+        #[arg(long, default_value_t = 8)]
+        workers: usize,
+        #[arg(long, default_value_t = 5)]
+        val_percent: u64,
+        /// Tight plate lines for recognition instead of whole scenes.
+        #[arg(long)]
+        lines: bool,
+        /// Directory of .ttf/.otf fonts the procedural plates are drawn in.
+        #[arg(long, default_value = "assets/fonts")]
+        fonts: PathBuf,
+        /// Directory of background photographs (repeatable).
+        #[arg(long)]
+        backgrounds: Vec<PathBuf>,
+        /// Crop dataset whose train-split plates are pasted as real faces (repeatable).
+        #[arg(long)]
+        crops: Vec<PathBuf>,
+        #[arg(long, default_value_t = 0.5)]
+        real_fraction: f64,
+        #[arg(long, default_value_t = 0.2)]
+        mercosur_fraction: f64,
+        #[arg(long, default_value_t = 0.05)]
+        negative_fraction: f64,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Score a predictions file against a truth dataset (see docs/scoring.md).
     Score {
         /// The truth dataset directory.
@@ -144,6 +199,64 @@ fn run(cli: Cli) -> Result<()> {
         Command::ImportCoco { source, name, out } => {
             let report = anpr::import_coco::import(&source, &name, &out)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
+        Command::ImportCrops {
+            source,
+            pattern,
+            exclude_texts_of,
+            val_percent,
+            name,
+            out,
+        } => {
+            let mut exclude = std::collections::BTreeSet::new();
+            for truth in &exclude_texts_of {
+                let ds = anpr::dataset::Dataset::load(truth)?;
+                exclude.extend(
+                    ds.samples
+                        .iter()
+                        .flat_map(|s| s.objects.iter())
+                        .filter_map(|o| o.text.clone()),
+                );
+            }
+            let pattern = anpr::import_crops::PlatePattern::parse(&pattern)?;
+            let report =
+                anpr::import_crops::import(&source, &pattern, &exclude, val_percent, &name, &out)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
+        Command::Render {
+            name,
+            count,
+            seed,
+            workers,
+            val_percent,
+            lines,
+            fonts,
+            backgrounds,
+            crops,
+            real_fraction,
+            mercosur_fraction,
+            negative_fraction,
+            out,
+        } => {
+            let opts = anpr::render::RenderOptions {
+                name,
+                count,
+                seed,
+                workers,
+                val_percent,
+                tight: lines,
+                fonts,
+                backgrounds,
+                crops,
+                real_fraction,
+                mercosur_fraction,
+                negative_fraction,
+                out,
+            };
+            let counts = anpr::render::render(&opts)?;
+            println!("{}", serde_json::to_string(&counts)?);
             Ok(())
         }
         Command::Score {

@@ -10,7 +10,9 @@
 
 pub mod dataset;
 pub mod import_coco;
+pub mod import_crops;
 pub mod import_openalpr;
+pub mod render;
 pub mod score;
 pub mod validate;
 
