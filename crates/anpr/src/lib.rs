@@ -9,6 +9,7 @@
 //! ANPR dataset contract (`vision.dataset/v1`), the OpenALPR importer and the scorer.
 
 pub mod dataset;
+pub mod import_openalpr;
 pub mod validate;
 
 use std::fmt;
