@@ -54,6 +54,19 @@ enum Command {
         #[arg(long)]
         lenient: bool,
     },
+    /// Import a COCO detection export (train/ valid/ test/ with _annotations.coco.json) as a
+    /// `vision.dataset/v1` directory with one class, `plate`.
+    ImportCoco {
+        /// The export's root directory.
+        #[arg(long)]
+        source: PathBuf,
+        /// The dataset's name, also recorded as each sample's `meta.source`.
+        #[arg(long)]
+        name: String,
+        /// The dataset directory to create (absent or empty).
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Score a predictions file against a truth dataset (see docs/scoring.md).
     Score {
         /// The truth dataset directory.
@@ -127,6 +140,11 @@ fn run(cli: Cli) -> Result<()> {
                 let blocked = report.out_of_bounds.len() + report.empty_text.len();
                 Err(Rejected(format!("{blocked} blocking annotation(s); nothing written (fix the source or pass --lenient)")).into())
             }
+        }
+        Command::ImportCoco { source, name, out } => {
+            let report = anpr::import_coco::import(&source, &name, &out)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
         }
         Command::Score {
             truth,
