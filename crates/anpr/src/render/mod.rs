@@ -48,6 +48,9 @@ pub struct RenderOptions {
     pub backgrounds: Vec<PathBuf>,
     /// `vision.dataset/v1` directories whose train-split text objects are real plate crops to paste.
     pub crops: Vec<PathBuf>,
+    /// `vision.dataset/v1` directories whose plate boxes host rendered plates (scenes only).
+    pub hosts: Vec<PathBuf>,
+    pub host_fraction: f64,
     pub real_fraction: f64,
     pub mercosur_fraction: f64,
     pub negative_fraction: f64,
@@ -72,6 +75,29 @@ fn images_in(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// The whole-image text objects of the train split of `dir`: what a crop dataset holds.
+/// Sample `i`'s id: the name's first 40 lowercase alphanumerics, then `i` in
+/// 16 digits, so it is a valid id (16 to 64 of `[a-z0-9]`) whatever the name.
+fn sample_id(name: &str, i: u64) -> String {
+    let prefix: String = name
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .take(40)
+        .collect();
+    format!("{prefix}{i:016}")
+}
+
+/// The train-split photographs of `dir` that show at least one plate, with their boxes.
+fn hosts_of(dir: &Path) -> Result<Vec<(PathBuf, Vec<[f32; 4]>)>> {
+    let ds = Dataset::load(dir)?;
+    Ok(ds
+        .samples
+        .iter()
+        .filter(|s| s.split == Split::Train && !s.objects.is_empty())
+        .map(|s| (dir.join(&s.image), s.objects.iter().map(|o| o.bbox).collect()))
+        .collect())
+}
+
 fn crops_of(dir: &Path) -> Result<Vec<(PathBuf, String)>> {
     let ds = Dataset::load(dir)?;
     Ok(ds
@@ -103,6 +129,16 @@ pub fn render(opts: &RenderOptions) -> Result<BTreeMap<String, u64>> {
     if opts.count == 0 {
         return Err(Rejected("count must be at least 1".into()).into());
     }
+    for (name, v) in [
+        ("host_fraction", opts.host_fraction),
+        ("real_fraction", opts.real_fraction),
+        ("mercosur_fraction", opts.mercosur_fraction),
+        ("negative_fraction", opts.negative_fraction),
+    ] {
+        if !(0.0..=1.0).contains(&v) {
+            return Err(Rejected(format!("{name} {v} is not in [0, 1]")).into());
+        }
+    }
     let fonts = plate::Fonts::load(&opts.fonts).map_err(|e| anyhow::anyhow!(e))?;
     let mut backgrounds = Vec::new();
     for d in &opts.backgrounds {
@@ -112,10 +148,15 @@ pub fn render(opts: &RenderOptions) -> Result<BTreeMap<String, u64>> {
     for d in &opts.crops {
         crops.extend(crops_of(d)?);
     }
+    let mut hosts = Vec::new();
+    for d in &opts.hosts {
+        hosts.extend(hosts_of(d)?);
+    }
     let sources = Sources {
         fonts,
         backgrounds,
         crops,
+        hosts,
     };
     let mut scene_opts = if opts.tight {
         SceneOptions::lines()
@@ -125,6 +166,7 @@ pub fn render(opts: &RenderOptions) -> Result<BTreeMap<String, u64>> {
     scene_opts.real_fraction = opts.real_fraction;
     scene_opts.mercosur_fraction = opts.mercosur_fraction;
     scene_opts.char_weights = opts.char_weights.clone();
+    scene_opts.host_fraction = opts.host_fraction;
     if !opts.tight {
         scene_opts.negative_fraction = opts.negative_fraction;
     }
@@ -142,15 +184,7 @@ pub fn render(opts: &RenderOptions) -> Result<BTreeMap<String, u64>> {
                         let sc = compose(sources, scene_opts, &mut rng)
                             .map_err(|e| anyhow::anyhow!("sample {i}: {e}"))?;
                         let quality = 55 + rng.below(41) as u8;
-                        let id = format!(
-                            "{}{:010}",
-                            opts.name
-                                .chars()
-                                .filter(char::is_ascii_alphanumeric)
-                                .collect::<String>()
-                                .to_lowercase(),
-                            i
-                        );
+                        let id = sample_id(&opts.name, i);
                         let image = format!("{IMAGES_DIR}/{id}.jpg");
                         let mut bytes = Vec::new();
                         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality)
@@ -232,4 +266,20 @@ pub fn render(opts: &RenderOptions) -> Result<BTreeMap<String, u64>> {
         *counts.entry(s.split.as_str().to_string()).or_insert(0) += 1;
     }
     Ok(counts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_ids_are_valid_whatever_the_name() {
+        for name in ["h", "Scenes", "a-very-long-dataset-name-that-goes-on-and-on-and-on-forever"] {
+            for i in [0, 7, u64::MAX] {
+                let id = sample_id(name, i);
+                assert!(crate::validate::is_valid_id(&id), "{id}");
+            }
+        }
+        assert_ne!(sample_id("x", 1), sample_id("x", 10));
+    }
 }

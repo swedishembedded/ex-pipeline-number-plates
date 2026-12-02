@@ -82,11 +82,14 @@ stages:
     uses: anpr.import-coco
     inputs: { source: $inputs.openimages }
     with: { name: openimages-plates }
+  # Half the scenes are real Open Images cars with a rendered BR plate over each of
+  # their own plates: real context around exactly labelled plates.
   - id: scenes
     uses: anpr.render
-    inputs: { backgrounds: [$inputs.backgrounds], crops: [$stages.real_crops.dataset] }
+    inputs: { backgrounds: [$inputs.backgrounds], crops: [$stages.real_crops.dataset],
+              hosts: [$stages.openimages.dataset] }
     with: { name: scenes, count: $params.scene_count, seed: $params.seed, real_fraction: 0.5,
-            negative_fraction: 0.05 }
+            host_fraction: 0.5, negative_fraction: 0.05 }
   - id: det_mix
     uses: anpr.merge
     inputs: { sources: [$stages.scenes.dataset], real: [$stages.openimages.dataset] }

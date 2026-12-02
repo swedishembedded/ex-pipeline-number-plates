@@ -113,6 +113,11 @@ enum Command {
         /// Crop dataset whose train-split plates are pasted as real faces (repeatable).
         #[arg(long)]
         crops: Vec<PathBuf>,
+        /// Detection dataset whose train-split photographs host rendered plates over their own (repeatable).
+        #[arg(long)]
+        hosts: Vec<PathBuf>,
+        #[arg(long, default_value_t = 0.5)]
+        host_fraction: f64,
         #[arg(long, default_value_t = 0.5)]
         real_fraction: f64,
         #[arg(long, default_value_t = 0.2)]
@@ -251,6 +256,8 @@ fn run(cli: Cli) -> Result<()> {
             fonts,
             backgrounds,
             crops,
+            hosts,
+            host_fraction,
             real_fraction,
             mercosur_fraction,
             negative_fraction,
@@ -266,6 +273,8 @@ fn run(cli: Cli) -> Result<()> {
                 fonts,
                 backgrounds,
                 crops,
+                hosts,
+                host_fraction,
                 real_fraction,
                 mercosur_fraction,
                 negative_fraction,

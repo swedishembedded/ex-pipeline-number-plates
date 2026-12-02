@@ -13,6 +13,10 @@ inputs:
   kind: files
   many: true
   optional: true
+- name: hosts
+  kind: files
+  many: true
+  optional: true
 - name: proposal
   kind: files
   optional: true
@@ -41,6 +45,10 @@ parameters:
       type: boolean
     fonts:
       type: string
+    host_fraction:
+      type: number
+      minimum: 0
+      maximum: 1
     real_fraction:
       type: number
       minimum: 0

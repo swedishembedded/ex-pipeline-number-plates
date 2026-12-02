@@ -43,6 +43,8 @@ pub struct SceneOptions {
     pub negative_fraction: f64,
     /// Draw weights of procedural plate characters (1 when not listed).
     pub char_weights: std::collections::BTreeMap<char, f64>,
+    /// Fraction of scenes made on a host photograph (when hosts are given).
+    pub host_fraction: f64,
     /// JPEG quality range.
     pub jpeg: (u8, u8),
     /// Largest Gaussian-ish blur radius in pixels (box blur, applied twice).
@@ -67,6 +69,7 @@ impl SceneOptions {
             blur: 2.0,
             noise: 0.04,
             char_weights: std::collections::BTreeMap::new(),
+            host_fraction: 0.5,
         }
     }
 
@@ -86,6 +89,9 @@ pub struct Sources {
     pub backgrounds: Vec<PathBuf>,
     /// Real plate crops and their texts.
     pub crops: Vec<(PathBuf, String)>,
+    /// Real photographs with their plates' boxes: a rendered plate is drawn
+    /// over each, so the scene keeps the real car around a plate of known text.
+    pub hosts: Vec<(PathBuf, Vec<[f32; 4]>)>,
 }
 
 /// One generated scene.
@@ -273,8 +279,70 @@ fn box_blur(img: &mut RgbImage, r: i64) {
     }
 }
 
+/// Draw `face` into `img` through the projective map that takes its corners to
+/// `quad` (clockwise from top-left), with a dark holder rim around it.
+fn paste(img: &mut RgbImage, face: &RgbImage, quad: &[[f64; 2]; 4], rng: &mut Rng) -> Result<(), String> {
+    let (cw, ch) = img.dimensions();
+    let (fw, fh) = (face.width() as f64, face.height() as f64);
+    let src = [[0.0, 0.0], [fw, 0.0], [fw, fh], [0.0, fh]];
+    let to_face = homography(quad, &src).ok_or("degenerate plate placement")?;
+    let (bx0, by0, bx1, by1) = quad.iter().fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |a, p| (a.0.min(p[0]), a.1.min(p[1]), a.2.max(p[0]), a.3.max(p[1])));
+    let rim = rng.uniform(0.0, 0.08) * fw;
+    let shade = rng.uniform(0.5, 1.1) as f32;
+    for y in (by0 - 4.0).max(0.0) as u32..((by1 + 4.0).max(0.0) as u32).min(ch) {
+        for x in (bx0 - 4.0).max(0.0) as u32..((bx1 + 4.0).max(0.0) as u32).min(cw) {
+            let (u, v) = apply(&to_face, x as f64 + 0.5, y as f64 + 0.5);
+            if u >= 0.0 && v >= 0.0 && u < fw && v < fh {
+                if let Some(p) = sample(face, u, v) {
+                    img.put_pixel(x, y, Rgb(p.map(|q| (q * shade).round().clamp(0.0, 255.0) as u8)));
+                }
+            } else if u >= -rim && v >= -rim && u < fw + rim && v < fh + rim {
+                img.put_pixel(x, y, Rgb([20, 20, 22]));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A camera's global exposure, noise and blur (`blur_scale` scales the blur radius).
+fn camera(img: &mut RgbImage, opts: &SceneOptions, blur_scale: f64, rng: &mut Rng) {
+    // Camera: global exposure, blur, noise.
+    let gain = rng.uniform(0.6, 1.3) as f32;
+    let bias = rng.uniform(-25.0, 25.0) as f32;
+    let sigma = (rng.uniform(0.0, opts.noise) * 255.0) as f32;
+    for p in img.pixels_mut() {
+        for v in p.0.iter_mut() {
+            let n = sigma * rng.gaussian() as f32;
+            *v = (*v as f32 * gain + bias + n).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    let r = (rng.uniform(0.0, opts.blur) * blur_scale).round() as i64;
+    box_blur(img, r);
+}
+
+/// A scene on a host photograph: each of its plates covered by a rendered one
+/// (its box's corners moved by up to 3% of the box), then the camera.
+fn compose_on_host(sources: &Sources, opts: &SceneOptions, rng: &mut Rng) -> Result<Scene, String> {
+    let (path, boxes) = &sources.hosts[rng.below(sources.hosts.len() as u64) as usize];
+    let mut img = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_rgb8();
+    let mut plates = Vec::new();
+    for b in boxes {
+        let [x, y, w, h] = b.map(f64::from);
+        let jitter = |rng: &mut Rng, v: f64| v + rng.uniform(-0.03, 0.03) * w.max(h);
+        let quad = [[jitter(rng, x), jitter(rng, y)], [jitter(rng, x + w), jitter(rng, y)], [jitter(rng, x + w), jitter(rng, y + h)], [jitter(rng, x), jitter(rng, y + h)]];
+        let (face_img, text) = face(sources, opts, rng)?;
+        paste(&mut img, &face_img, &quad, rng)?;
+        plates.push((quad.map(|p| [p[0] as f32, p[1] as f32]), text));
+    }
+    camera(&mut img, opts, 1.0, rng);
+    Ok(Scene { image: img, plates })
+}
+
 /// Generate one scene from `rng`.
 pub fn compose(sources: &Sources, opts: &SceneOptions, rng: &mut Rng) -> Result<Scene, String> {
+    if !opts.tight && !sources.hosts.is_empty() && rng.uniform(0.0, 1.0) < opts.host_fraction {
+        return compose_on_host(sources, opts, rng);
+    }
     let (face_img, text) = face(sources, opts, rng)?;
     let aspect = face_img.height() as f64 / face_img.width() as f64;
     let (cw, ch, pw) = if opts.tight {
@@ -325,48 +393,10 @@ pub fn compose(sources: &Sources, opts: &SceneOptions, rng: &mut Rng) -> Result<
                 cy + x * s + y * c + rng.gaussian() * opts.tilt * ph * 0.4,
             ];
         }
-        let (fw, fh) = (face_img.width() as f64, face_img.height() as f64);
-        let src = [[0.0, 0.0], [fw, 0.0], [fw, fh], [0.0, fh]];
-        let to_face = homography(&quad, &src).ok_or("degenerate plate placement")?;
-        // A dark holder rim, then the plate face.
-        let (bx0, by0, bx1, by1) = quad
-            .iter()
-            .fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |a, p| {
-                (a.0.min(p[0]), a.1.min(p[1]), a.2.max(p[0]), a.3.max(p[1]))
-            });
-        let rim = rng.uniform(0.0, 0.08) * fw;
-        let shade = rng.uniform(0.5, 1.1) as f32;
-        for y in (by0 - 4.0).max(0.0) as u32..((by1 + 4.0) as u32).min(ch) {
-            for x in (bx0 - 4.0).max(0.0) as u32..((bx1 + 4.0) as u32).min(cw) {
-                let (u, v) = apply(&to_face, x as f64 + 0.5, y as f64 + 0.5);
-                if u >= 0.0 && v >= 0.0 && u < fw && v < fh {
-                    if let Some(p) = sample(&face_img, u, v) {
-                        img.put_pixel(
-                            x,
-                            y,
-                            Rgb(p.map(|q| (q * shade).round().clamp(0.0, 255.0) as u8)),
-                        );
-                    }
-                } else if u >= -rim && v >= -rim && u < fw + rim && v < fh + rim {
-                    img.put_pixel(x, y, Rgb([20, 20, 22]));
-                }
-            }
-        }
+        paste(&mut img, &face_img, &quad, rng)?;
         plates.push((quad.map(|p| [p[0] as f32, p[1] as f32]), text));
     }
-    // Camera: global exposure, blur, noise.
-    let gain = rng.uniform(0.6, 1.3) as f32;
-    let bias = rng.uniform(-25.0, 25.0) as f32;
-    let sigma = (rng.uniform(0.0, opts.noise) * 255.0) as f32;
-    for p in img.pixels_mut() {
-        for v in p.0.iter_mut() {
-            let n = sigma * rng.gaussian() as f32;
-            *v = (*v as f32 * gain + bias + n).round().clamp(0.0, 255.0) as u8;
-        }
-    }
-    let r =
-        (rng.uniform(0.0, opts.blur) * if opts.tight { pw / 200.0 } else { 1.0 }).round() as i64;
-    box_blur(&mut img, r);
+    camera(&mut img, opts, if opts.tight { pw / 200.0 } else { 1.0 }, rng);
     Ok(Scene { image: img, plates })
 }
 
@@ -417,6 +447,7 @@ mod tests {
             fonts,
             backgrounds: vec![],
             crops: vec![],
+            hosts: vec![],
         };
         let opts = SceneOptions {
             negative_fraction: 0.0,
@@ -427,5 +458,47 @@ mod tests {
         assert_eq!(a.image.as_raw(), b.image.as_raw());
         assert_eq!(a.plates[0].1, b.plates[0].1);
         assert!(visible_box(&a.plates[0].0, a.image.width(), a.image.height()).is_some());
+    }
+
+    /// A host scene is the host photograph with one rendered plate over each
+    /// of its labelled plates, each new label within 3% of the old box.
+    #[test]
+    fn a_host_scene_relabels_each_host_plate() {
+        let dir = std::env::temp_dir().join(format!("anpr-host-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = dir.join("car.png");
+        RgbImage::from_pixel(320, 240, image::Rgb([40, 160, 40]))
+            .save(&host)
+            .unwrap();
+        let boxes = vec![[40.0f32, 50.0, 80.0, 26.0], [200.0, 150.0, 90.0, 30.0]];
+        let fonts = Fonts::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts"),
+        )
+        .unwrap();
+        let sources = Sources {
+            fonts,
+            backgrounds: vec![],
+            crops: vec![],
+            hosts: vec![(host, boxes.clone())],
+        };
+        let opts = SceneOptions {
+            host_fraction: 1.0,
+            ..SceneOptions::scenes()
+        };
+        let scene = compose(&sources, &opts, &mut Rng::for_sample(11, 0)).unwrap();
+        assert_eq!((scene.image.width(), scene.image.height()), (320, 240));
+        assert_eq!(scene.plates.len(), 2);
+        for ((quad, text), b) in scene.plates.iter().zip(&boxes) {
+            assert!(!text.is_empty());
+            let slack = 0.03 * b[2].max(b[3]) + 1e-3;
+            let corners = [[b[0], b[1]], [b[0] + b[2], b[1]], [b[0] + b[2], b[1] + b[3]], [b[0], b[1] + b[3]]];
+            for (p, c) in quad.iter().zip(corners) {
+                assert!((p[0] - c[0]).abs() <= slack && (p[1] - c[1]).abs() <= slack, "{p:?} vs {c:?}");
+            }
+        }
+        // Far from both plates the host shows through (camera noise aside).
+        let far = scene.image.get_pixel(160, 10);
+        assert!(far[1] > 100 && far[0] < 110, "{far:?}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

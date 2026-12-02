@@ -248,6 +248,8 @@ pub fn run(mode: &str, request: &Request) -> Result<()> {
                 )?,
                 backgrounds: request.input("backgrounds"),
                 crops: request.input("crops"),
+                hosts: request.input("hosts"),
+                host_fraction: request.param("host_fraction")?.unwrap_or(0.5),
                 real_fraction: request.param("real_fraction")?.unwrap_or(0.5),
                 mercosur_fraction: request.param("mercosur_fraction")?.unwrap_or(0.2),
                 negative_fraction: request.param("negative_fraction")?.unwrap_or(0.05),
