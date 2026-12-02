@@ -186,7 +186,20 @@ pub fn import(options: &ImportOptions) -> Result<ImportReport> {
     Ok(report)
 }
 
+/// The file an export of the benchmark (a copy without `.git`, as a factory
+/// captures its inputs) names its revision in.
+pub const REVISION_FILE: &str = "REVISION";
+
 fn checked_revision(options: &ImportOptions) -> Result<String> {
+    if !options.source.join(".git").exists() {
+        let named = fs::read_to_string(options.source.join(REVISION_FILE)).map_err(|_| {
+            Rejected(format!(
+                "{} is neither a git checkout nor an export naming its revision in {REVISION_FILE}",
+                options.source.display()
+            ))
+        })?;
+        return accept(named.trim().to_string(), options);
+    }
     let output = Command::new("git")
         .arg("-C")
         .arg(&options.source)
@@ -200,7 +213,13 @@ fn checked_revision(options: &ImportOptions) -> Result<String> {
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
-    let revision = String::from_utf8(output.stdout)?.trim().to_string();
+    accept(
+        String::from_utf8(output.stdout)?.trim().to_string(),
+        options,
+    )
+}
+
+fn accept(revision: String, options: &ImportOptions) -> Result<String> {
     if revision != EXPECTED_REVISION && options.allow_revision.as_deref() != Some(revision.as_str())
     {
         return Err(Rejected(format!(

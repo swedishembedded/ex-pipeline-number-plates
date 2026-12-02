@@ -318,3 +318,28 @@ fn a_box_overhanging_by_a_pixel_is_clipped_kept_and_recorded() {
     assert_eq!(edge.bbox, [0.0, 30.0, 39.0, 12.0]);
     assert_eq!(validate(&target).unwrap(), vec![]);
 }
+
+#[test]
+fn an_export_without_git_names_its_revision_in_a_file() {
+    let (src, rev) = checkout();
+    fs::remove_dir_all(src.path().join(".git")).unwrap();
+    let out = TempDir::new();
+    let err = import(&options(
+        src.path(),
+        &out.path().join("a"),
+        &rev,
+        vec![Region::Br],
+    ))
+    .unwrap_err();
+    assert!(err.to_string().contains("REVISION"), "{err}");
+    put(src.path(), "REVISION", format!("{rev}\n").as_bytes());
+    let report = import(&options(
+        src.path(),
+        &out.path().join("b"),
+        &rev,
+        vec![Region::Br],
+    ))
+    .unwrap();
+    assert!(report.written);
+    assert_eq!(report.revision, rev);
+}

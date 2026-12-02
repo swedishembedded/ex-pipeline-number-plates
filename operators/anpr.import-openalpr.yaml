@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+schema: splinter.operator/v1
+name: anpr.import-openalpr
+summary: the pinned OpenALPR end-to-end benchmark (a checkout or an export naming its REVISION) as a vision dataset,
+  file names replaced by opaque ids
+inputs:
+- name: source
+  kind: files
+output:
+  name: dataset
+  kind: files
+parameters:
+  type: object
+  properties:
+    region:
+      enum:
+      - br
+      - eu
+      - us
+      - all
+    allow_revision:
+      type: string
+    lenient:
+      type: boolean
+  additionalProperties: false
+command:
+- ./target/release/anpr
+- op
+- import-openalpr
+code:
+- crates/anpr/src
+- crates/anpr/Cargo.toml
+- Cargo.toml
+- Cargo.lock
+resources:
+  memory_mib: 65536
+  file_size_mib: 8192
+  processes: 1024
+timeout_seconds: 7200

@@ -3,12 +3,11 @@
 
 CARGO ?= cargo
 ANPR := target/release/anpr
-# The pinned OpenALPR revision has one annotation 1 px outside its image; --lenient drops
-# it, records it in out/openalpr/import-report.json and marks the sample (see README).
-# Use `make import LENIENT=` to fail on it instead.
-LENIENT ?= --lenient
+# The pinned OpenALPR revision has one annotation 1 px outside its image: the importer clips
+# it (recorded in import-report.json). --lenient would also drop annotations further out.
+LENIENT ?=
 
-.PHONY: build test check import clean
+.PHONY: build test check import data clean
 
 build:
 	$(CARGO) build --release
@@ -25,6 +24,10 @@ check:
 import: build
 	@test -n "$(SOURCE)" || { echo "usage: make import SOURCE=<openalpr-benchmarks checkout>"; exit 2; }
 	$(ANPR) import-openalpr --source "$(SOURCE)" --region all --out out/openalpr $(LENIENT)
+
+# Every external source the recipes read, pinned, into data/ (gitignored).
+data:
+	scripts/fetch-data.sh data
 
 clean:
 	$(CARGO) clean

@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+schema: splinter.operator/v1
+name: anpr.score
+summary: 'a reading model''s predictions scored against the truth dataset: detection, OCR and end-to-end metrics,
+  latency, every failure'
+inputs:
+- name: truth
+  kind: files
+- name: predictions
+  kind: evaluation
+output:
+  name: score
+  kind: evaluation
+parameters:
+  type: object
+  properties:
+    split:
+      enum:
+      - train
+      - val
+      - test
+    iou:
+      type: number
+      exclusiveMinimum: 0
+      maximum: 1
+  additionalProperties: false
+command:
+- ./target/release/anpr
+- op
+- score
+code:
+- crates/anpr/src
+- crates/anpr/Cargo.toml
+- Cargo.toml
+- Cargo.lock
+resources:
+  memory_mib: 65536
+  file_size_mib: 8192
+  processes: 1024
+timeout_seconds: 7200

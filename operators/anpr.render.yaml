@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+schema: splinter.operator/v1
+name: anpr.render
+summary: synthetic plate scenes (detection) or tight plate lines (recognition) with exact boxes, corners and texts
+inputs:
+- name: backgrounds
+  kind: files
+  many: true
+  optional: true
+- name: crops
+  kind: files
+  many: true
+  optional: true
+output:
+  name: dataset
+  kind: files
+parameters:
+  type: object
+  properties:
+    name:
+      type: string
+    count:
+      type: integer
+      minimum: 1
+    seed:
+      type: integer
+      minimum: 0
+    workers:
+      type: integer
+      minimum: 1
+    val_percent:
+      type: integer
+      minimum: 0
+      maximum: 100
+    lines:
+      type: boolean
+    fonts:
+      type: string
+    real_fraction:
+      type: number
+      minimum: 0
+      maximum: 1
+    mercosur_fraction:
+      type: number
+      minimum: 0
+      maximum: 1
+    negative_fraction:
+      type: number
+      minimum: 0
+      maximum: 1
+  required:
+  - name
+  - count
+  - seed
+  additionalProperties: false
+command:
+- ./target/release/anpr
+- op
+- render
+code:
+- crates/anpr/src
+- crates/anpr/Cargo.toml
+- Cargo.toml
+- Cargo.lock
+- assets/fonts
+resources:
+  memory_mib: 65536
+  file_size_mib: 8192
+  processes: 1024
+timeout_seconds: 7200
+reproducibility: seeded

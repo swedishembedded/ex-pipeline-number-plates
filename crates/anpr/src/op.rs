@@ -62,9 +62,16 @@ impl Request {
             .ok_or_else(|| Rejected(format!("param {name} is required")).into())
     }
 
-    /// The products bound to `port` (none when unbound).
+    /// The products bound to `port` (none when unbound), each at its content:
+    /// a captured repository input holds its one entry under `files/`.
     pub fn input(&self, port: &str) -> Vec<PathBuf> {
-        self.inputs.get(port).cloned().unwrap_or_default()
+        self.inputs
+            .get(port)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| content_root(&p))
+            .collect()
     }
 
     fn one(&self, port: &str) -> Result<PathBuf> {
@@ -88,6 +95,19 @@ impl Request {
     }
 }
 
+/// Where a product's content is: the one entry under `files/` of a captured
+/// input, else the product directory itself.
+pub fn content_root(product: &Path) -> PathBuf {
+    let files = product.join("files");
+    if let Ok(entries) = std::fs::read_dir(&files) {
+        let entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+        if let [one] = entries.as_slice() {
+            return one.clone();
+        }
+    }
+    product.to_path_buf()
+}
+
 /// Write `value` as the product's `report.json`.
 fn report(out: &Path, value: &impl serde::Serialize) -> Result<()> {
     std::fs::write(
@@ -95,6 +115,22 @@ fn report(out: &Path, value: &impl serde::Serialize) -> Result<()> {
         serde_json::to_string_pretty(value)? + "\n",
     )?;
     Ok(())
+}
+
+/// The first file named `name` under `dir`.
+fn find(dir: &Path, name: &str) -> Result<Option<PathBuf>> {
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for entry in std::fs::read_dir(&d)? {
+            let p = entry?.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.file_name().is_some_and(|n| n == name) {
+                return Ok(Some(p));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Run `mode` on `request`.
@@ -184,8 +220,8 @@ pub fn run(mode: &str, request: &Request) -> Result<()> {
             // Each input port is one source; `splits` maps a port to the splits it contributes.
             let splits: Map<String, Value> = request.param("splits")?.unwrap_or_default();
             let mut inputs = Vec::new();
-            for (port, paths) in &request.inputs {
-                for dir in paths {
+            for port in request.inputs.keys() {
+                for dir in request.input(port) {
                     let mut spec = dir.to_string_lossy().into_owned();
                     if let Some(list) = splits.get(port).and_then(Value::as_str) {
                         spec = format!("{spec}:{list}");
@@ -199,12 +235,37 @@ pub fn run(mode: &str, request: &Request) -> Result<()> {
                 serde_json::to_string_pretty(&counts)? + "\n",
             )?;
         }
+        // A dataset (input `dataset`) packed into one `vision.shard/v1` file by brain's own
+        // packer (`brain data vision pack`, the format's one implementation; `brain` is the
+        // machine's program, like a toolchain), the form a training job takes by digest.
+        "pack" => {
+            let dataset = request.one("dataset")?;
+            let shard = out.join("dataset.vshard");
+            let status = std::process::Command::new(
+                request
+                    .param::<String>("brain")?
+                    .unwrap_or_else(|| "brain".into()),
+            )
+            .args(["data", "vision", "pack"])
+            .arg(&dataset)
+            .arg(&shard)
+            .status()
+            .context("running brain data vision pack")?;
+            if !status.success() {
+                bail!("brain data vision pack exited with {status}");
+            }
+        }
         // The predictions a reading model wrote (input `predictions`, a model.assess product whose
         // `predictions.jsonl` it holds) scored against the truth dataset (input `truth`).
         "score" => {
             let predictions = request.one("predictions")?;
             let file = if predictions.is_dir() {
-                predictions.join("predictions.jsonl")
+                find(&predictions, "predictions.jsonl")?.ok_or_else(|| {
+                    Rejected(format!(
+                        "{} holds no predictions.jsonl",
+                        predictions.display()
+                    ))
+                })?
             } else {
                 predictions
             };

@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+schema: splinter.operator/v1
+name: anpr.import-crops
+summary: plate crops whose file names carry their transcription as a vision dataset, split by plate text, never
+  a text of an excluded (benchmark) dataset
+inputs:
+- name: source
+  kind: files
+- name: exclude
+  kind: files
+  many: true
+  optional: true
+output:
+  name: dataset
+  kind: files
+parameters:
+  type: object
+  properties:
+    pattern:
+      type: string
+    name:
+      type: string
+    val_percent:
+      type: integer
+      minimum: 0
+      maximum: 100
+  required:
+  - pattern
+  - name
+  additionalProperties: false
+command:
+- ./target/release/anpr
+- op
+- import-crops
+code:
+- crates/anpr/src
+- crates/anpr/Cargo.toml
+- Cargo.toml
+- Cargo.lock
+resources:
+  memory_mib: 65536
+  file_size_mib: 8192
+  processes: 1024
+timeout_seconds: 7200

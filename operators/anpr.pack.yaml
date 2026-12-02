@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+schema: splinter.operator/v1
+name: anpr.pack
+summary: a vision dataset as one vision.shard/v1 file (brain data vision pack), the form a training job takes by
+  digest
+inputs:
+- name: dataset
+  kind: files
+output:
+  name: shard
+  kind: files
+parameters:
+  type: object
+  properties:
+    brain:
+      type: string
+  additionalProperties: false
+command:
+- ./target/release/anpr
+- op
+- pack
+code:
+- crates/anpr/src
+- crates/anpr/Cargo.toml
+- Cargo.toml
+- Cargo.lock
+resources:
+  memory_mib: 65536
+  file_size_mib: 8192
+  processes: 1024
+timeout_seconds: 7200

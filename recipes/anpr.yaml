@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Martin Schröder <info@swedishembedded.com>
+#
+# Swedish Embedded AB implements solutions for building number plate readers
+# end to end - data, training, measurement - as one reproducible factory run
+# for its clients. If your team needs expertise in ANPR and vision model
+# factories then you can procure our services by sending an email to
+# info@swedishembedded.com.
+#
+# The ANPR factory: from pinned sources to three text recognizers, a plate
+# detector, and each detector + recognizer pipeline scored end to end on the
+# OpenALPR Brazilian benchmark. The benchmark is imported for two things only:
+# its plate texts are excluded from every training source, and it is read once
+# by each finished pipeline. Every model trains and is read through brain's
+# API: datasets go as vision.shard/v1 files by digest, checkpoints and
+# predictions come back by digest.
+#
+#   make build data
+#   splinter run recipes/anpr.yaml --brain-endpoint URL --brain-artifact-store DIR ...
+schema: splinter.recipe/v2
+name: anpr
+summary: synthetic and real plate data, three CTC recognizers and a detector, scored end to end on OpenALPR br
+params:
+  seed: { type: integer, default: 7 }
+  line_count: { type: integer, default: 200000 }
+  scene_count: { type: integer, default: 40000 }
+  rec_steps: { type: integer, default: 6000 }
+  rec_batch: { type: integer, default: 128 }
+  det_steps: { type: integer, default: 12000 }
+  det_batch: { type: integer, default: 8 }
+  det_base: { type: string, default: Ultralytics/YOLOv8 }
+  charset: { type: string, default: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" }
+inputs:
+  benchmark: { kind: files, path: data/openalpr-benchmarks }
+  crops: { kind: files, path: data/train-detector-br }
+  backgrounds: { kind: files, path: data/backgrounds }
+  openimages: { kind: files, path: data/openimages-plates }
+stages:
+  # ---- the benchmark: excluded from training, read once at the end ----
+  - id: benchmark
+    uses: anpr.import-openalpr
+    inputs: { source: $inputs.benchmark }
+    with: { region: br }
+  - id: benchmark_all
+    uses: anpr.import-openalpr
+    inputs: { source: $inputs.benchmark }
+    with: { region: all }
+  - id: benchmark_shard
+    uses: anpr.pack
+    inputs: { dataset: $stages.benchmark.dataset }
+
+  # ---- recognition data: real crops and synthetic lines ----
+  - id: real_crops
+    uses: anpr.import-crops
+    inputs: { source: $inputs.crops, exclude: [$stages.benchmark_all.dataset] }
+    with: { pattern: "LLLNNNN|LLLNLNN", name: openalpr-train-br }
+  - id: lines
+    uses: anpr.render
+    inputs: { backgrounds: [$inputs.backgrounds], crops: [$stages.real_crops.dataset] }
+    with: { name: lines, count: $params.line_count, seed: $params.seed, lines: true,
+            real_fraction: 0.25, mercosur_fraction: 0.15 }
+  - id: ocr_mix
+    uses: anpr.merge
+    inputs: { sources: [$stages.lines.dataset], real: [$stages.real_crops.dataset] }
+    with: { name: ocr-mix, splits: { sources: train } }
+  - id: ocr_shard
+    uses: anpr.pack
+    inputs: { dataset: $stages.ocr_mix.dataset }
+
+  # ---- detection data: synthetic scenes and real Open Images plates ----
+  - id: openimages
+    uses: anpr.import-coco
+    inputs: { source: $inputs.openimages }
+    with: { name: openimages-plates }
+  - id: scenes
+    uses: anpr.render
+    inputs: { backgrounds: [$inputs.backgrounds], crops: [$stages.real_crops.dataset] }
+    with: { name: scenes, count: $params.scene_count, seed: $params.seed, real_fraction: 0.5,
+            negative_fraction: 0.05 }
+  - id: det_mix
+    uses: anpr.merge
+    inputs: { sources: [$stages.scenes.dataset], real: [$stages.openimages.dataset] }
+    with: { name: det-mix, splits: { sources: train, real: "train,val" } }
+  - id: det_shard
+    uses: anpr.pack
+    inputs: { dataset: $stages.det_mix.dataset }
+
+  # ---- models, each trained through brain/train by digest ----
+  - id: rec_crnn
+    uses: model.fit
+    inputs: { data: [$stages.ocr_shard.shard] }
+    with: { model: brain/train, action: recognizer_train, artifacts: { dataset_digest: "{data}" },
+            with: { arch: crnn, height: 48, width: 192, charset: $params.charset, steps: $params.rec_steps,
+                    batch: $params.rec_batch, lr: 0.002, warmup: 300, eval_every: 1000, workers: 8, seed: $params.seed } }
+  - id: rec_mixer
+    uses: model.fit
+    inputs: { data: [$stages.ocr_shard.shard] }
+    with: { model: brain/train, action: recognizer_train, artifacts: { dataset_digest: "{data}" },
+            with: { arch: mixer, height: 48, width: 192, charset: $params.charset, steps: $params.rec_steps,
+                    batch: $params.rec_batch, lr: 0.002, warmup: 300, eval_every: 1000, workers: 8, seed: $params.seed } }
+  - id: rec_lcnet
+    uses: model.fit
+    inputs: { data: [$stages.ocr_shard.shard] }
+    with: { model: brain/train, action: recognizer_train, artifacts: { dataset_digest: "{data}" },
+            with: { arch: lcnet, height: 48, width: 192, charset: $params.charset, steps: $params.rec_steps,
+                    batch: $params.rec_batch, lr: 0.002, warmup: 300, eval_every: 1000, workers: 8, seed: $params.seed } }
+  - id: det_yolo
+    uses: model.fit
+    inputs: { data: [$stages.det_shard.shard] }
+    with: { model: brain/train, action: detector_train, artifacts: { dataset_digest: "{data}" },
+            with: { base: $params.det_base, nc: 1, input: 640, steps: $params.det_steps, batch: $params.det_batch,
+                    lr: 0.0015, wd: 0.0005, warmup: 300, eval_every: 3000, workers: 8, activations: recompute,
+                    seed: $params.seed } }
+
+  # ---- each pipeline read on the benchmark and scored ----
+  - id: read_crnn
+    uses: model.assess
+    inputs: { candidate: $stages.rec_crnn.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3 },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: read_mixer
+    uses: model.assess
+    inputs: { candidate: $stages.rec_mixer.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3 },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: read_lcnet
+    uses: model.assess
+    inputs: { candidate: $stages.rec_lcnet.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3 },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: score_crnn
+    uses: anpr.score
+    inputs: { truth: $stages.benchmark.dataset, predictions: $stages.read_crnn.evaluation }
+  - id: score_mixer
+    uses: anpr.score
+    inputs: { truth: $stages.benchmark.dataset, predictions: $stages.read_mixer.evaluation }
+  - id: score_lcnet
+    uses: anpr.score
+    inputs: { truth: $stages.benchmark.dataset, predictions: $stages.read_lcnet.evaluation }
+outputs:
+  recognizer_crnn: $stages.rec_crnn.model
+  recognizer_mixer: $stages.rec_mixer.model
+  recognizer_lcnet: $stages.rec_lcnet.model
+  detector: $stages.det_yolo.model
+  score_crnn: $stages.score_crnn.score
+  score_mixer: $stages.score_mixer.score
+  score_lcnet: $stages.score_lcnet.score
