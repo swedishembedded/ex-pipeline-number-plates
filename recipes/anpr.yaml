@@ -35,6 +35,10 @@ params:
   # crnn and lcnet no longer fit even their training crops (lcnet 11% on development).
   real_repeat: { type: integer, default: 1 }
   ft_steps: { type: integer, default: 2000 }
+  # Share of synthetic lines in the Mercosur layout (LLLNLNN), matched to the real training
+  # crops (65 of 3384, 2%): at 15% the recognizers read a grey plate's fourth character (a
+  # digit) as a Mercosur letter, '0' as 'Q', ten of the crnn's 30 development misreads.
+  mercosur_fraction: { type: number, default: 0.02 }
   # Brazilian plates read under their own grammar (grey LLLNNNN, Mercosur LLLNLNN): a reading
   # outside it is replaced by the best one inside it. Empty reads freely.
   grammar: { type: string, default: "LLLNNNN|LLLNLNN" }
@@ -69,7 +73,7 @@ stages:
     uses: anpr.render
     inputs: { backgrounds: [$inputs.backgrounds], crops: [$stages.real_crops.dataset] }
     with: { name: lines, count: $params.line_count, seed: $params.seed, lines: true,
-            real_fraction: 0.25, mercosur_fraction: 0.15 }
+            real_fraction: 0.25, mercosur_fraction: $params.mercosur_fraction }
   - id: lines_shard
     uses: vision.pack
     inputs: { dataset: $stages.lines.dataset }
@@ -169,7 +173,7 @@ stages:
   - id: targeted_lines
     uses: anpr.render
     inputs: { backgrounds: [$inputs.backgrounds], crops: [$stages.real_crops.dataset], proposal: [$stages.curriculum.output] }
-    with: { name: targeted, count: 50000, seed: $params.seed, lines: true }
+    with: { name: targeted, count: 50000, seed: $params.seed, lines: true, mercosur_fraction: $params.mercosur_fraction }
   - id: targeted_shard
     uses: vision.pack
     inputs: { dataset: $stages.targeted_lines.dataset }
