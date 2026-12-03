@@ -251,38 +251,74 @@ stages:
     uses: vision.score
     inputs: { truth: $stages.benchmark_shard.shard, predictions: $stages.read_mixer3.evaluation }
     with: { split: test }
-  # ---- each family's generations measured on the development crops; the best is kept ----
-  # A generation replaces the one before it only by reading more development crops exactly
-  # (the benchmark never decides).
-  - id: dev_mixer
+  # ---- each family's generations measured end to end on held-out scenes; the best is kept ----
+  # The development set is the scenes' val split (real car photographs with rendered plates,
+  # never trained on), read through the detector as the benchmark is: on tight real crops a
+  # generation can gain while its detector-framed reading loses. The benchmark never decides.
+  - id: devread_mixer1
     uses: model.assess
-    inputs: { candidate: $stages.rec_mixer.model, data: [$stages.ocr_shard.shard] }
-    with: { model: brain/train, action: recognizer_eval, with: { split: val, beam: 8 },
-            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors" } }
-  - id: dev_mixer2
+    inputs: { candidate: $stages.rec_mixer.model, companion: $stages.det_yolo.model, data: [$stages.scenes_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: val, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: devscore_mixer1
+    uses: vision.score
+    inputs: { truth: $stages.scenes_shard.shard, predictions: $stages.devread_mixer1.evaluation }
+    with: { split: val }
+  - id: devread_mixer2
     uses: model.assess
-    inputs: { candidate: $stages.rec_mixer2.model, data: [$stages.ocr_shard.shard] }
-    with: { model: brain/train, action: recognizer_eval, with: { split: val, beam: 8 },
-            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors" } }
-  - id: dev_mixer3
+    inputs: { candidate: $stages.rec_mixer2.model, companion: $stages.det_yolo.model, data: [$stages.scenes_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: val, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: devscore_mixer2
+    uses: vision.score
+    inputs: { truth: $stages.scenes_shard.shard, predictions: $stages.devread_mixer2.evaluation }
+    with: { split: val }
+  - id: devread_mixer3
     uses: model.assess
-    inputs: { candidate: $stages.rec_mixer3.model, data: [$stages.ocr_shard.shard] }
-    with: { model: brain/train, action: recognizer_eval, with: { split: val, beam: 8 },
-            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors" } }
-  - id: dev_lcnet2
+    inputs: { candidate: $stages.rec_mixer3.model, companion: $stages.det_yolo.model, data: [$stages.scenes_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: val, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: devscore_mixer3
+    uses: vision.score
+    inputs: { truth: $stages.scenes_shard.shard, predictions: $stages.devread_mixer3.evaluation }
+    with: { split: val }
+  - id: devread_lcnet1
     uses: model.assess
-    inputs: { candidate: $stages.rec_lcnet2.model, data: [$stages.ocr_shard.shard] }
-    with: { model: brain/train, action: recognizer_eval, with: { split: val, beam: 8 },
-            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors" } }
-  - id: dev_lcnet3
+    inputs: { candidate: $stages.rec_lcnet.model, companion: $stages.det_yolo.model, data: [$stages.scenes_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: val, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: devscore_lcnet1
+    uses: vision.score
+    inputs: { truth: $stages.scenes_shard.shard, predictions: $stages.devread_lcnet1.evaluation }
+    with: { split: val }
+  - id: devread_lcnet2
     uses: model.assess
-    inputs: { candidate: $stages.rec_lcnet3.model, data: [$stages.ocr_shard.shard] }
-    with: { model: brain/train, action: recognizer_eval, with: { split: val, beam: 8 },
-            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors" } }
+    inputs: { candidate: $stages.rec_lcnet2.model, companion: $stages.det_yolo.model, data: [$stages.scenes_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: val, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: devscore_lcnet2
+    uses: vision.score
+    inputs: { truth: $stages.scenes_shard.shard, predictions: $stages.devread_lcnet2.evaluation }
+    with: { split: val }
+  - id: devread_lcnet3
+    uses: model.assess
+    inputs: { candidate: $stages.rec_lcnet3.model, companion: $stages.det_yolo.model, data: [$stages.scenes_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: val, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: devscore_lcnet3
+    uses: vision.score
+    inputs: { truth: $stages.scenes_shard.shard, predictions: $stages.devread_lcnet3.evaluation }
+    with: { split: val }
   - id: best_mixer
     uses: model.select
-    inputs: { candidates: [$stages.rec_mixer.model, $stages.rec_mixer2.model, $stages.rec_mixer3.model], evaluations: [$stages.dev_mixer.evaluation, $stages.dev_mixer2.evaluation, $stages.dev_mixer3.evaluation] }
-    with: { metric: /result/score/accuracy }
+    inputs: { candidates: [$stages.rec_mixer.model, $stages.rec_mixer2.model, $stages.rec_mixer3.model], evaluations: [$stages.devscore_mixer1.score, $stages.devscore_mixer2.score, $stages.devscore_mixer3.score] }
+    with: { metric: /result/end_to_end_recall }
   - id: read_best_mixer
     uses: model.assess
     inputs: { candidate: $stages.best_mixer.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
@@ -295,8 +331,8 @@ stages:
     with: { split: test }
   - id: best_lcnet
     uses: model.select
-    inputs: { candidates: [$stages.rec_lcnet.model, $stages.rec_lcnet2.model, $stages.rec_lcnet3.model], evaluations: [$stages.dev_read.evaluation, $stages.dev_lcnet2.evaluation, $stages.dev_lcnet3.evaluation] }
-    with: { metric: /result/score/accuracy }
+    inputs: { candidates: [$stages.rec_lcnet.model, $stages.rec_lcnet2.model, $stages.rec_lcnet3.model], evaluations: [$stages.devscore_lcnet1.score, $stages.devscore_lcnet2.score, $stages.devscore_lcnet3.score] }
+    with: { metric: /result/end_to_end_recall }
   - id: read_best_lcnet
     uses: model.assess
     inputs: { candidate: $stages.best_lcnet.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
