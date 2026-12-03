@@ -213,6 +213,42 @@ stages:
     uses: vision.score
     inputs: { truth: $stages.benchmark_shard.shard, predictions: $stages.read_lcnet3.evaluation }
     with: { split: test }
+
+  # ---- the same curriculum fine-tune and readout repair for the mixer ----
+  - id: rec_mixer2
+    uses: model.fit
+    inputs: { data: [$stages.ocr_shard2.shard], start: $stages.rec_mixer.model }
+    with: { model: brain/train, action: recognizer_train,
+            artifacts: { dataset_digest: "{data}", start_digest: "{start}/model.safetensors" },
+            with: { steps: $params.ft_steps, batch: $params.rec_batch, lr: 0.0005, warmup: 100,
+                    eval_every: 500, workers: 8, seed: $params.seed } }
+  - id: read_mixer2
+    uses: model.assess
+    inputs: { candidate: $stages.rec_mixer2.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: score_mixer2
+    uses: vision.score
+    inputs: { truth: $stages.benchmark_shard.shard, predictions: $stages.read_mixer2.evaluation }
+    with: { split: test }
+
+  - id: rec_mixer3
+    uses: model.fit
+    inputs: { data: [$stages.real_shard.shard, $stages.ocr_shard2.shard], start: $stages.rec_mixer2.model }
+    with: { model: brain/train, action: recognizer_edit,
+            artifacts: { recognizer_digest: "{start}/model.safetensors", dataset_digest: "{data.0}", preserve_digest: "{data.1}" },
+            with: { edit_split: train, preserve_split: train, preserve_lines: 20000, margin: 2.0, share: 0.9 } }
+  - id: read_mixer3
+    uses: model.assess
+    inputs: { candidate: $stages.rec_mixer3.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: score_mixer3
+    uses: vision.score
+    inputs: { truth: $stages.benchmark_shard.shard, predictions: $stages.read_mixer3.evaluation }
+    with: { split: test }
   - id: score_crnn
     uses: vision.score
     inputs: { truth: $stages.benchmark_shard.shard, predictions: $stages.read_crnn.evaluation }
@@ -238,3 +274,6 @@ outputs:
   recognizer_lcnet3: $stages.rec_lcnet3.model
   score_lcnet3: $stages.score_lcnet3.score
   score_lcnet2: $stages.score_lcnet2.score
+  recognizer_mixer3: $stages.rec_mixer3.model
+  score_mixer2: $stages.score_mixer2.score
+  score_mixer3: $stages.score_mixer3.score
