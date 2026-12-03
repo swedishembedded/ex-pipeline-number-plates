@@ -18,7 +18,9 @@ projects, each with one job:
 - **sven** analyses: failure analysis and review.
 
 This repository holds what is specific to plates: recipes, Splinter operators,
-the synthetic plate generator and the scorer. The `anpr` binary is written so
+the importers, the synthetic plate generator and the failure taxonomy. Packing,
+merging and scoring are Splinter's generic `vision.pack`, `vision.merge` and
+`vision.score`, done by brain. The `anpr` binary is written so
 it can run as a `splinter.operator/v1` external operator (`--request FILE`
 style invocation is added with the operators; exit code 3 means "input
 rejected", with the reason on the last line of standard output, 1 is failure).
@@ -28,11 +30,11 @@ rejected", with the reason on the last line of standard output, 1 is failure).
 ```
 anpr validate DATASET
 anpr import-openalpr --source CHECKOUT --region br|eu|us|all --out DIR [--allow-revision SHA] [--lenient]
-anpr score --truth DATASET --predictions FILE.jsonl --out REPORT.json [--split test] [--iou 0.5]
 ```
 
 - Dataset contract `vision.dataset/v1`: [docs/vision-dataset-v1.md](docs/vision-dataset-v1.md).
-- Scoring protocol and report: [docs/scoring.md](docs/scoring.md).
+- Scoring protocol and report: brain's `textspot::score` (`vision_score`), run by
+  Splinter's `vision.score`.
 - `import-openalpr` reads the OpenALPR benchmark checkout (pinned to revision
   `9790ed20d475be1e940a7e2a3f492a97c2ebed9b`; others need `--allow-revision`).
   Images are copied byte for byte under opaque ids; original names appear only

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::Rejected;
 
@@ -258,66 +258,6 @@ pub fn run(mode: &str, request: &Request) -> Result<()> {
             };
             let counts = crate::render::render(&opts)?;
             report(out, &counts)?;
-        }
-        "merge" => {
-            // Each input port is one source; `splits` maps a port to the splits it contributes.
-            let splits: Map<String, Value> = request.param("splits")?.unwrap_or_default();
-            // Each port's train samples taken this many times (a scarce source oversampled).
-            let repeat: Map<String, Value> = request.param("repeat")?.unwrap_or_default();
-            let mut inputs = Vec::new();
-            for port in request.inputs.keys() {
-                for dir in request.input(port) {
-                    let mut spec = dir.to_string_lossy().into_owned();
-                    if let Some(list) = splits.get(port).and_then(Value::as_str) {
-                        spec = format!("{spec}:{list}");
-                        if let Some(n) = repeat.get(port).and_then(Value::as_u64).filter(|&n| n > 1)
-                        {
-                            spec = format!("{spec}:x{n}");
-                        }
-                    } else if repeat
-                        .get(port)
-                        .and_then(Value::as_u64)
-                        .is_some_and(|n| n > 1)
-                    {
-                        return Err(Rejected(format!(
-                            "repeat.{port} needs splits.{port}: only train samples are repeated"
-                        ))
-                        .into());
-                    }
-                    inputs.push(crate::merge::Input::parse(&spec)?);
-                }
-            }
-            let counts = crate::merge::merge(&inputs, &request.need::<String>("name")?, out)?;
-            std::fs::write(
-                out.join("merge.json"),
-                serde_json::to_string_pretty(&counts)? + "\n",
-            )?;
-        }
-        // The predictions a reading model wrote (input `predictions`, a model.assess product whose
-        // `predictions.jsonl` it holds) scored against the truth dataset (input `truth`).
-        "score" => {
-            let predictions = request.one("predictions")?;
-            let file = if predictions.is_dir() {
-                find(&predictions, "predictions.jsonl")?.ok_or_else(|| {
-                    Rejected(format!(
-                        "{} holds no predictions.jsonl",
-                        predictions.display()
-                    ))
-                })?
-            } else {
-                predictions
-            };
-            let r = crate::score::score(&crate::score::ScoreOptions {
-                truth: request.one("truth")?,
-                predictions: file,
-                split: request
-                    .param::<String>("split")?
-                    .as_deref()
-                    .unwrap_or("test")
-                    .parse()?,
-                iou: request.param("iou")?.unwrap_or(0.5),
-            })?;
-            report(out, &r)?;
         }
         // The failure taxonomy of development readings (input `readings`: a product holding
         // readings.jsonl, as recognizer_eval returns it).

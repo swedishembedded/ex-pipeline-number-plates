@@ -13,11 +13,9 @@ pub mod failures;
 pub mod import_coco;
 pub mod import_crops;
 pub mod import_openalpr;
-pub mod merge;
 pub mod op;
 pub mod proposal;
 pub mod render;
-pub mod score;
 pub mod validate;
 
 use std::fmt;

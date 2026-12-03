@@ -12,18 +12,16 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anpr::dataset::Split;
 use anpr::import_openalpr::{import, ImportOptions, Region};
-use anpr::score::{score, ScoreOptions};
 use anpr::Rejected;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(
     name = "anpr",
     version,
-    about = "ANPR dataset contract, OpenALPR importer and scorer"
+    about = "ANPR dataset contract, importers, plate renderer and failure taxonomy"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -127,38 +125,12 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
-    /// Merge datasets: each `--in DIR[:split,...]` contributes those splits, images hard-linked.
-    Merge {
-        #[arg(long = "in", required = true)]
-        inputs: Vec<String>,
-        #[arg(long)]
-        name: String,
-        #[arg(long)]
-        out: PathBuf,
-    },
     /// Run one step as a Splinter external operator (`splinter.operator/v1`): MODE is
-    /// import-openalpr, import-coco, import-crops, render, merge or score.
+    /// import-openalpr, import-coco, import-crops, render or failures.
     Op {
         mode: String,
         #[arg(long)]
         request: PathBuf,
-    },
-    /// Score a predictions file against a truth dataset (see docs/scoring.md).
-    Score {
-        /// The truth dataset directory.
-        #[arg(long)]
-        truth: PathBuf,
-        /// Predictions, one JSON object per line.
-        #[arg(long)]
-        predictions: PathBuf,
-        /// Where to write the JSON report.
-        #[arg(long)]
-        out: PathBuf,
-        #[arg(long, default_value = "test")]
-        split: Split,
-        /// The IoU a detection needs to match a truth plate.
-        #[arg(long, default_value_t = 0.5)]
-        iou: f32,
     },
 }
 
@@ -285,50 +257,8 @@ fn run(cli: Cli) -> Result<()> {
             println!("{}", serde_json::to_string(&counts)?);
             Ok(())
         }
-        Command::Merge { inputs, name, out } => {
-            let inputs = inputs
-                .iter()
-                .map(|s| anpr::merge::Input::parse(s))
-                .collect::<Result<Vec<_>>>()?;
-            println!(
-                "{}",
-                serde_json::to_string(&anpr::merge::merge(&inputs, &name, &out)?)?
-            );
-            Ok(())
-        }
         Command::Op { mode, request } => anpr::op::run(&mode, &anpr::op::Request::read(&request)?),
-        Command::Score {
-            truth,
-            predictions,
-            out,
-            split,
-            iou,
-        } => {
-            let report = score(&ScoreOptions {
-                truth,
-                predictions,
-                split,
-                iou,
-            })?;
-            std::fs::write(&out, serde_json::to_string_pretty(&report)? + "\n")
-                .with_context(|| format!("writing {}", out.display()))?;
-            let o = &report.overall;
-            println!(
-                "{} images, recall {}, precision {}, mAP50 {}, end-to-end recall {}, {} failures",
-                report.images,
-                show(o.detection.recall),
-                show(o.detection.precision),
-                show(o.map50),
-                show(o.end_to_end.recall),
-                report.failures.len()
-            );
-            Ok(())
-        }
     }
-}
-
-fn show(value: Option<f64>) -> String {
-    value.map_or_else(|| "n/a".to_string(), |v| format!("{v:.4}"))
 }
 
 fn main() -> ExitCode {

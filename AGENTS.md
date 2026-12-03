@@ -20,8 +20,9 @@ repositories from here.
 
 ## Rules
 
-- Datasets follow `vision.dataset/v1` (`docs/vision-dataset-v1.md`); evaluation
-  follows `docs/scoring.md`. Change the document and its tests together.
+- Datasets follow `vision.dataset/v1` (`docs/vision-dataset-v1.md`); change the
+  document and its tests together. Scoring is brain's (`vision.score`), not this
+  repository's.
 - Original benchmark file names never enter `samples.jsonl`; only
   `provenance.jsonl` carries them.
 - Nothing is clipped or repaired silently: anomalies are recorded and either
