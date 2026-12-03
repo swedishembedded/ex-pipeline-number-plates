@@ -173,10 +173,12 @@ stages:
   - id: targeted_shard
     uses: vision.pack
     inputs: { dataset: $stages.targeted_lines.dataset }
+  # The targeted lines beside the first generation's own lines and the real crops: a
+  # fine-tune on the targeted lines alone forgets what the first generation knew.
   - id: ocr_shard2
     uses: vision.merge
-    inputs: { sources: [$stages.targeted_shard.shard, $stages.real_shard.shard] }
-    with: { name: ocr-mix-2, take: [{ splits: [train] }, { splits: [train, val], repeat: $params.real_repeat }] }
+    inputs: { sources: [$stages.targeted_shard.shard, $stages.lines_shard.shard, $stages.real_shard.shard] }
+    with: { name: ocr-mix-2, take: [{ splits: [train] }, { splits: [train] }, { splits: [train, val], repeat: $params.real_repeat }] }
   - id: rec_lcnet2
     uses: model.fit
     inputs: { data: [$stages.ocr_shard2.shard], start: $stages.rec_lcnet.model }
@@ -249,6 +251,62 @@ stages:
     uses: vision.score
     inputs: { truth: $stages.benchmark_shard.shard, predictions: $stages.read_mixer3.evaluation }
     with: { split: test }
+  # ---- each family's generations measured on the development crops; the best is kept ----
+  # A generation replaces the one before it only by reading more development crops exactly
+  # (the benchmark never decides).
+  - id: dev_mixer
+    uses: model.assess
+    inputs: { candidate: $stages.rec_mixer.model, data: [$stages.ocr_shard.shard] }
+    with: { model: brain/train, action: recognizer_eval, with: { split: val, beam: 8 },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors" } }
+  - id: dev_mixer2
+    uses: model.assess
+    inputs: { candidate: $stages.rec_mixer2.model, data: [$stages.ocr_shard.shard] }
+    with: { model: brain/train, action: recognizer_eval, with: { split: val, beam: 8 },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors" } }
+  - id: dev_mixer3
+    uses: model.assess
+    inputs: { candidate: $stages.rec_mixer3.model, data: [$stages.ocr_shard.shard] }
+    with: { model: brain/train, action: recognizer_eval, with: { split: val, beam: 8 },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors" } }
+  - id: dev_lcnet2
+    uses: model.assess
+    inputs: { candidate: $stages.rec_lcnet2.model, data: [$stages.ocr_shard.shard] }
+    with: { model: brain/train, action: recognizer_eval, with: { split: val, beam: 8 },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors" } }
+  - id: dev_lcnet3
+    uses: model.assess
+    inputs: { candidate: $stages.rec_lcnet3.model, data: [$stages.ocr_shard.shard] }
+    with: { model: brain/train, action: recognizer_eval, with: { split: val, beam: 8 },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors" } }
+  - id: best_mixer
+    uses: model.select
+    inputs: { candidates: [$stages.rec_mixer.model, $stages.rec_mixer2.model, $stages.rec_mixer3.model], evaluations: [$stages.dev_mixer.evaluation, $stages.dev_mixer2.evaluation, $stages.dev_mixer3.evaluation] }
+    with: { metric: /result/score/accuracy }
+  - id: read_best_mixer
+    uses: model.assess
+    inputs: { candidate: $stages.best_mixer.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: score_best_mixer
+    uses: vision.score
+    inputs: { truth: $stages.benchmark_shard.shard, predictions: $stages.read_best_mixer.evaluation }
+    with: { split: test }
+  - id: best_lcnet
+    uses: model.select
+    inputs: { candidates: [$stages.rec_lcnet.model, $stages.rec_lcnet2.model, $stages.rec_lcnet3.model], evaluations: [$stages.dev_read.evaluation, $stages.dev_lcnet2.evaluation, $stages.dev_lcnet3.evaluation] }
+    with: { metric: /result/score/accuracy }
+  - id: read_best_lcnet
+    uses: model.assess
+    inputs: { candidate: $stages.best_lcnet.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: score_best_lcnet
+    uses: vision.score
+    inputs: { truth: $stages.benchmark_shard.shard, predictions: $stages.read_best_lcnet.evaluation }
+    with: { split: test }
   - id: score_crnn
     uses: vision.score
     inputs: { truth: $stages.benchmark_shard.shard, predictions: $stages.read_crnn.evaluation }
@@ -277,3 +335,7 @@ outputs:
   recognizer_mixer3: $stages.rec_mixer3.model
   score_mixer2: $stages.score_mixer2.score
   score_mixer3: $stages.score_mixer3.score
+  best_mixer: $stages.best_mixer.model
+  best_lcnet: $stages.best_lcnet.model
+  score_best_mixer: $stages.score_best_mixer.score
+  score_best_lcnet: $stages.score_best_lcnet.score
