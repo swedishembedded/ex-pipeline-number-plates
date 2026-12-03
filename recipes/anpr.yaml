@@ -98,7 +98,7 @@ stages:
     inputs: { backgrounds: [$inputs.backgrounds], crops: [$stages.real_crops.dataset],
               hosts: [$stages.openimages.dataset] }
     with: { name: scenes, count: $params.scene_count, seed: $params.seed, real_fraction: 0.5,
-            host_fraction: 0.5, negative_fraction: 0.05 }
+            host_fraction: 0.5, negative_fraction: 0.05, mercosur_fraction: $params.mercosur_fraction }
   - id: scenes_shard
     uses: vision.pack
     inputs: { dataset: $stages.scenes.dataset }
