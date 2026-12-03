@@ -112,7 +112,7 @@ stages:
     inputs: { data: [$stages.ocr_shard.shard] }
     with: { model: brain/train, action: recognizer_train, artifacts: { dataset_digest: "{data}" },
             with: { arch: crnn, height: 48, width: 192, charset: $params.charset, steps: $params.rec_steps,
-                    batch: $params.rec_batch, lr: 0.002, warmup: 300, eval_every: 1000, workers: 8, seed: $params.seed } }
+                    batch: $params.rec_batch, lr: 0.002, warmup: 300, eval_every: 500, workers: 8, seed: $params.seed } }
   - id: rec_mixer
     uses: model.fit
     inputs: { data: [$stages.ocr_shard.shard] }
