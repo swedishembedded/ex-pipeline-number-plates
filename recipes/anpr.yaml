@@ -251,6 +251,42 @@ stages:
     uses: vision.score
     inputs: { truth: $stages.benchmark_shard.shard, predictions: $stages.read_mixer3.evaluation }
     with: { split: test }
+
+  # ---- the same curriculum fine-tune and readout repair for the crnn ----
+  - id: rec_crnn2
+    uses: model.fit
+    inputs: { data: [$stages.ocr_shard2.shard], start: $stages.rec_crnn.model }
+    with: { model: brain/train, action: recognizer_train,
+            artifacts: { dataset_digest: "{data}", start_digest: "{start}/model.safetensors" },
+            with: { steps: $params.ft_steps, batch: $params.rec_batch, lr: 0.0005, warmup: 100,
+                    eval_every: 500, workers: 8, seed: $params.seed } }
+  - id: read_crnn2
+    uses: model.assess
+    inputs: { candidate: $stages.rec_crnn2.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: score_crnn2
+    uses: vision.score
+    inputs: { truth: $stages.benchmark_shard.shard, predictions: $stages.read_crnn2.evaluation }
+    with: { split: test }
+
+  - id: rec_crnn3
+    uses: model.fit
+    inputs: { data: [$stages.real_shard.shard, $stages.ocr_shard2.shard], start: $stages.rec_crnn2.model }
+    with: { model: brain/train, action: recognizer_edit,
+            artifacts: { recognizer_digest: "{start}/model.safetensors", dataset_digest: "{data.0}", preserve_digest: "{data.1}" },
+            with: { edit_split: train, preserve_split: train, preserve_lines: 20000, margin: 2.0, share: 0.9 } }
+  - id: read_crnn3
+    uses: model.assess
+    inputs: { candidate: $stages.rec_crnn3.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: score_crnn3
+    uses: vision.score
+    inputs: { truth: $stages.benchmark_shard.shard, predictions: $stages.read_crnn3.evaluation }
+    with: { split: test }
   # ---- each family's generations measured end to end on held-out scenes; the best is kept ----
   # The development set is the scenes' val split (real car photographs with rendered plates,
   # never trained on), read through the detector as the benchmark is: on tight real crops a
@@ -315,6 +351,36 @@ stages:
     uses: vision.score
     inputs: { truth: $stages.scenes_shard.shard, predictions: $stages.devread_lcnet3.evaluation }
     with: { split: val }
+  - id: devread_crnn1
+    uses: model.assess
+    inputs: { candidate: $stages.rec_crnn.model, companion: $stages.det_yolo.model, data: [$stages.scenes_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: val, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: devscore_crnn1
+    uses: vision.score
+    inputs: { truth: $stages.scenes_shard.shard, predictions: $stages.devread_crnn1.evaluation }
+    with: { split: val }
+  - id: devread_crnn2
+    uses: model.assess
+    inputs: { candidate: $stages.rec_crnn2.model, companion: $stages.det_yolo.model, data: [$stages.scenes_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: val, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: devscore_crnn2
+    uses: vision.score
+    inputs: { truth: $stages.scenes_shard.shard, predictions: $stages.devread_crnn2.evaluation }
+    with: { split: val }
+  - id: devread_crnn3
+    uses: model.assess
+    inputs: { candidate: $stages.rec_crnn3.model, companion: $stages.det_yolo.model, data: [$stages.scenes_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: val, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: devscore_crnn3
+    uses: vision.score
+    inputs: { truth: $stages.scenes_shard.shard, predictions: $stages.devread_crnn3.evaluation }
+    with: { split: val }
   - id: best_mixer
     uses: model.select
     inputs: { candidates: [$stages.rec_mixer.model, $stages.rec_mixer2.model, $stages.rec_mixer3.model], evaluations: [$stages.devscore_mixer1.score, $stages.devscore_mixer2.score, $stages.devscore_mixer3.score] }
@@ -342,6 +408,20 @@ stages:
   - id: score_best_lcnet
     uses: vision.score
     inputs: { truth: $stages.benchmark_shard.shard, predictions: $stages.read_best_lcnet.evaluation }
+    with: { split: test }
+  - id: best_crnn
+    uses: model.select
+    inputs: { candidates: [$stages.rec_crnn.model, $stages.rec_crnn2.model, $stages.rec_crnn3.model], evaluations: [$stages.devscore_crnn1.score, $stages.devscore_crnn2.score, $stages.devscore_crnn3.score] }
+    with: { metric: /result/end_to_end_recall }
+  - id: read_best_crnn
+    uses: model.assess
+    inputs: { candidate: $stages.best_crnn.model, companion: $stages.det_yolo.model, data: [$stages.benchmark_shard.shard] }
+    with: { model: brain/train, action: vision_eval, with: { split: test, beam: 8, warmup: 3, grammar: $params.grammar },
+            artifacts: { dataset_digest: "{data}", recognizer_digest: "{candidate}/model.safetensors",
+                         detector_digest: "{companion}/model.safetensors" } }
+  - id: score_best_crnn
+    uses: vision.score
+    inputs: { truth: $stages.benchmark_shard.shard, predictions: $stages.read_best_crnn.evaluation }
     with: { split: test }
   - id: score_crnn
     uses: vision.score
@@ -375,3 +455,5 @@ outputs:
   best_lcnet: $stages.best_lcnet.model
   score_best_mixer: $stages.score_best_mixer.score
   score_best_lcnet: $stages.score_best_lcnet.score
+  best_crnn: $stages.best_crnn.model
+  score_best_crnn: $stages.score_best_crnn.score
